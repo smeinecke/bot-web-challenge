@@ -14,6 +14,9 @@ import {
   checkPermissionsConsistency,
   checkRuntimeAPIIntegrity,
   checkNavigatorIntegrity,
+  checkBrowserAPISurfaceCoherence,
+  checkCanvasAvailability,
+  checkAudioFingerprint,
   checkSyntheticEventIsTrusted,
 } from './browser-checks';
 import { runDetectors, getStaticDetectors } from './detector-registry';
@@ -495,6 +498,60 @@ describe('browser checks', () => {
       }
     });
 
+    function restoreNavigatorProperty(prop: string, descriptor: PropertyDescriptor | undefined) {
+      if (descriptor) {
+        Object.defineProperty(navigator, prop, descriptor);
+      } else {
+        delete ((navigator as unknown as Record<string, unknown>)[prop]);
+      }
+    }
+
+    it('detects an own data userAgent override', () => {
+      const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+      Object.defineProperty(navigator, 'userAgent', {
+        value: 'Mozilla/5.0 spoofed',
+        configurable: true,
+      });
+
+      try {
+        const result = checkNavigatorIntegrity();
+        expect(result).not.toBe(false);
+        if (result !== false) {
+          expect((result.suspicious as string[])).toContain('userAgentOwnDataProperty');
+          expect((result.ownDataProperties as string[])).toContain('userAgent');
+          expect(result.severity).toBe('medium');
+          expect(result.evidenceFamily).toBe('browser-identity-spoofing');
+        }
+      } finally {
+        restoreNavigatorProperty('userAgent', originalUserAgent);
+      }
+    });
+
+    it('escalates multiple own data navigator overrides to strong', () => {
+      const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+      const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+      Object.defineProperty(navigator, 'userAgent', {
+        value: 'Mozilla/5.0 spoofed',
+        configurable: true,
+      });
+      Object.defineProperty(navigator, 'platform', {
+        value: 'Win32',
+        configurable: true,
+      });
+
+      try {
+        const result = checkNavigatorIntegrity();
+        expect(result).not.toBe(false);
+        if (result !== false) {
+          expect((result.ownDataProperties as string[])).toEqual(expect.arrayContaining(['userAgent', 'platform']));
+          expect(result.severity).toBe('strong');
+        }
+      } finally {
+        restoreNavigatorProperty('userAgent', originalUserAgent);
+        restoreNavigatorProperty('platform', originalPlatform);
+      }
+    });
+
     function makeNativeFn() {
       return function native() { return '[native code]'; };
     }
@@ -525,6 +582,11 @@ describe('browser checks', () => {
           mediaDevices: { enumerateDevices: apiFn('navigator.mediaDevices.enumerateDevices') },
         },
         speechSynthesis: { getVoices: apiFn('speechSynthesis.getVoices') },
+        HTMLCanvasElement: { prototype: { toDataURL: apiFn('HTMLCanvasElement.prototype.toDataURL') } },
+        CanvasRenderingContext2D: { prototype: { getImageData: apiFn('CanvasRenderingContext2D.prototype.getImageData') } },
+        AudioBuffer: { prototype: { getChannelData: apiFn('AudioBuffer.prototype.getChannelData') } },
+        Date: { prototype: { getTimezoneOffset: apiFn('Date.prototype.getTimezoneOffset') } },
+        Function: { prototype: { bind: apiFn('Function.prototype.bind') } },
         WebGLRenderingContext: { prototype: { getParameter: apiFn('WebGLRenderingContext.prototype.getParameter') } },
         WebGL2RenderingContext: { prototype: { getParameter: apiFn('WebGL2RenderingContext.prototype.getParameter') } },
         Navigator: { prototype: navProto },
@@ -700,6 +762,35 @@ describe('browser checks', () => {
       }
     });
 
+    it('detects a hooked high-value fingerprinting API', async () => {
+      const originalTimezoneOffset = Object.getOwnPropertyDescriptor(Date.prototype, 'getTimezoneOffset');
+      Object.defineProperty(Date.prototype, 'getTimezoneOffset', {
+        value: function FakeGetTimezoneOffset() { return 0; },
+        configurable: true,
+        writable: true,
+      });
+      const fakeWindow = makeFakeWindow(new Set(['Date.prototype.getTimezoneOffset']));
+      const cleanup = withFakeIframe(fakeWindow);
+
+      try {
+        const result = await checkRuntimeAPIIntegrity();
+        expect(result).not.toBe(false);
+        if (result !== false) {
+          expect(result.severity).toBe('medium');
+          expect(result.evidenceFamily).toBe('timezone-spoofing');
+          const scoredIds = (result.scoredAPIs as Array<{ id: string }>).map((s) => s.id);
+          expect(scoredIds).toContain('Date.prototype.getTimezoneOffset');
+        }
+      } finally {
+        if (originalTimezoneOffset) {
+          Object.defineProperty(Date.prototype, 'getTimezoneOffset', originalTimezoneOffset);
+        } else {
+          delete ((Date.prototype as unknown as Record<string, unknown>).getTimezoneOffset);
+        }
+        cleanup();
+      }
+    });
+
     it('two high-value modified runtime APIs are strong', async () => {
       const originalLog = console.log;
       const originalWorker = window.Worker;
@@ -793,6 +884,290 @@ describe('browser checks', () => {
           delete (Navigator.prototype as unknown as Record<string, unknown>).userAgentData;
         }
         cleanup();
+      }
+    });
+  });
+
+  describe('browser API surface coherence', () => {
+    function restoreObjectProperty(obj: object, prop: string, descriptor: PropertyDescriptor | undefined) {
+      if (descriptor) {
+        Object.defineProperty(obj, prop, descriptor);
+      } else {
+        delete ((obj as unknown as Record<string, unknown>)[prop]);
+      }
+    }
+
+    function setUserAgent(userAgent: string) {
+      Object.defineProperty(navigator, 'userAgent', {
+        value: userAgent,
+        configurable: true,
+      });
+    }
+
+    it('passes when a non-Chromium User-Agent has no contradictory APIs', () => {
+      const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+      setUserAgent('Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0');
+
+      try {
+        const result = checkBrowserAPISurfaceCoherence();
+        expect(result.status).toBe('passed');
+      } finally {
+        restoreObjectProperty(navigator, 'userAgent', originalUA);
+      }
+    });
+
+    it('detects Chromium APIs in a non-Chromium User-Agent', () => {
+      const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+      const originalChrome = Object.getOwnPropertyDescriptor(window, 'chrome');
+      const originalUAData = Object.getOwnPropertyDescriptor(navigator, 'userAgentData');
+      setUserAgent('Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0');
+      Object.defineProperty(window, 'chrome', { value: {}, configurable: true });
+      Object.defineProperty(navigator, 'userAgentData', { value: { brands: [] }, configurable: true });
+
+      try {
+        const result = checkBrowserAPISurfaceCoherence();
+        expect(result.status).toBe('finding');
+        expect(result.severity).toBe('strong');
+        expect(result.reason).toBe('chromium-apis-in-non-chromium-ua');
+        expect((result.evidence?.contradictoryAPIs as string[])).toEqual(
+          expect.arrayContaining(['window.chrome', 'navigator.userAgentData'])
+        );
+      } finally {
+        restoreObjectProperty(navigator, 'userAgent', originalUA);
+        restoreObjectProperty(window, 'chrome', originalChrome);
+        restoreObjectProperty(navigator, 'userAgentData', originalUAData);
+      }
+    });
+
+    it('detects Firefox APIs in a Chromium User-Agent', () => {
+      const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+      const originalInstallTrigger = Object.getOwnPropertyDescriptor(window, 'InstallTrigger');
+      const originalOscpu = Object.getOwnPropertyDescriptor(navigator, 'oscpu');
+      setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36');
+      Object.defineProperty(window, 'InstallTrigger', { value: {}, configurable: true });
+      Object.defineProperty(navigator, 'oscpu', { value: 'Linux x86_64', configurable: true });
+
+      try {
+        const result = checkBrowserAPISurfaceCoherence();
+        expect(result.status).toBe('finding');
+        expect(result.severity).toBe('strong');
+        expect(result.reason).toBe('firefox-apis-in-chromium-ua');
+        expect((result.evidence?.contradictoryAPIs as string[])).toEqual(
+          expect.arrayContaining(['window.InstallTrigger', 'navigator.oscpu'])
+        );
+      } finally {
+        restoreObjectProperty(navigator, 'userAgent', originalUA);
+        restoreObjectProperty(window, 'InstallTrigger', originalInstallTrigger);
+        restoreObjectProperty(navigator, 'oscpu', originalOscpu);
+      }
+    });
+
+    it('treats supporting-only API contradictions as weak', () => {
+      const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+      const originalMemory = Object.getOwnPropertyDescriptor(performance, 'memory');
+      const originalConnection = Object.getOwnPropertyDescriptor(navigator, 'connection');
+      setUserAgent('Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0');
+      Object.defineProperty(performance, 'memory', { value: {}, configurable: true });
+      Object.defineProperty(navigator, 'connection', { value: {}, configurable: true });
+
+      try {
+        const result = checkBrowserAPISurfaceCoherence();
+        expect(result.status).toBe('finding');
+        expect(result.severity).toBe('weak');
+      } finally {
+        restoreObjectProperty(navigator, 'userAgent', originalUA);
+        restoreObjectProperty(performance, 'memory', originalMemory);
+        restoreObjectProperty(navigator, 'connection', originalConnection);
+      }
+    });
+  });
+
+  describe('fingerprint noise stability', () => {
+    function restoreObjectProperty(obj: object, prop: string, descriptor: PropertyDescriptor | undefined) {
+      if (descriptor) {
+        Object.defineProperty(obj, prop, descriptor);
+      } else {
+        delete ((obj as unknown as Record<string, unknown>)[prop]);
+      }
+    }
+
+    function fakeCanvasContext(imageDataReads?: Uint8ClampedArray[]): CanvasRenderingContext2D {
+      const noop = () => undefined;
+      let imageDataIndex = 0;
+      const context = {
+        rect: noop,
+        fillRect: noop,
+        fillText: noop,
+        beginPath: noop,
+        arc: noop,
+        closePath: noop,
+        fill: noop,
+        textBaseline: '',
+        fillStyle: '',
+        font: '',
+        globalCompositeOperation: '',
+      } as unknown as CanvasRenderingContext2D;
+      if (imageDataReads) {
+        context.getImageData = (() => ({
+          data: imageDataReads[Math.min(imageDataIndex++, imageDataReads.length - 1)],
+          width: 400,
+          height: 200,
+          colorSpace: 'srgb',
+        })) as CanvasRenderingContext2D['getImageData'];
+      }
+      return context;
+    }
+
+    function mockCanvasOutputs(outputs: string[], imageDataReads?: Uint8ClampedArray[]) {
+      let index = 0;
+      HTMLCanvasElement.prototype.getContext = function (type: string) {
+        if (type === '2d') return fakeCanvasContext(imageDataReads);
+        throw new Error('unsupported context');
+      } as typeof HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.toDataURL = function () {
+        return outputs[Math.min(index++, outputs.length - 1)];
+      } as typeof HTMLCanvasElement.prototype.toDataURL;
+    }
+
+    it('does not report stable repeated canvas output', () => {
+      const originalGetContext = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'getContext');
+      const originalToDataURL = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toDataURL');
+      mockCanvasOutputs([`data:image/png;base64,${'a'.repeat(200)}`, `data:image/png;base64,${'a'.repeat(200)}`]);
+
+      try {
+        expect(checkCanvasAvailability()).toBe(false);
+      } finally {
+        restoreObjectProperty(HTMLCanvasElement.prototype, 'getContext', originalGetContext);
+        restoreObjectProperty(HTMLCanvasElement.prototype, 'toDataURL', originalToDataURL);
+      }
+    });
+
+    it('detects nondeterministic canvas output as noise evidence', () => {
+      const originalGetContext = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'getContext');
+      const originalToDataURL = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toDataURL');
+      mockCanvasOutputs([`data:image/png;base64,${'a'.repeat(200)}`, `data:image/png;base64,${'b'.repeat(200)}`]);
+
+      try {
+        const result = checkCanvasAvailability();
+        expect(result).not.toBe(false);
+        if (result !== false) {
+          expect(result.reason).toBe('nonDeterministicCanvas');
+          expect(result.artifactId).toBe('canvas:noise-stability');
+          expect(result.severity).toBe('medium');
+          expect(result.evidenceFamily).toBe('canvas-output-manipulation');
+        }
+      } finally {
+        restoreObjectProperty(HTMLCanvasElement.prototype, 'getContext', originalGetContext);
+        restoreObjectProperty(HTMLCanvasElement.prototype, 'toDataURL', originalToDataURL);
+      }
+    });
+
+    it('detects nondeterministic getImageData reads as noise evidence', () => {
+      const originalGetContext = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'getContext');
+      const originalToDataURL = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'toDataURL');
+      const stable = new Uint8ClampedArray(400 * 200 * 4);
+      const noisy = new Uint8ClampedArray(stable);
+      const noisier = new Uint8ClampedArray(stable);
+      noisy[0] = 1;
+      noisier[0] = 2;
+      const dataUrl = `data:image/png;base64,${'a'.repeat(200)}`;
+      mockCanvasOutputs([dataUrl, dataUrl], [stable, noisy, noisier]);
+
+      try {
+        const result = checkCanvasAvailability();
+        expect(result).not.toBe(false);
+        if (result !== false) {
+          expect(result.reason).toBe('nonDeterministicCanvas');
+          expect(result.unstableChannel).toBe('getImageData');
+          expect(result.dataUrlMismatch).toBe(false);
+          expect(result.imageDataMismatch).toBe(true);
+        }
+      } finally {
+        restoreObjectProperty(HTMLCanvasElement.prototype, 'getContext', originalGetContext);
+        restoreObjectProperty(HTMLCanvasElement.prototype, 'toDataURL', originalToDataURL);
+      }
+    });
+
+    function installFakeAudioContexts(samplesByRender: Float32Array[]) {
+      let renderIndex = 0;
+      const makeParam = () => ({ value: 0 });
+      class FakeOfflineAudioContext {
+        destination = {};
+        oncomplete: ((event: { renderedBuffer: { getChannelData: (channel: number) => Float32Array } }) => void) | null = null;
+        private readonly samples: Float32Array;
+
+        constructor() {
+          this.samples = samplesByRender[Math.min(renderIndex++, samplesByRender.length - 1)];
+        }
+
+        createOscillator() {
+          return { type: '', frequency: makeParam(), connect: () => undefined, start: () => undefined };
+        }
+
+        createDynamicsCompressor() {
+          return {
+            threshold: makeParam(),
+            knee: makeParam(),
+            ratio: makeParam(),
+            attack: makeParam(),
+            release: makeParam(),
+            connect: () => undefined,
+          };
+        }
+
+        startRendering() {
+          const samples = this.samples;
+          this.oncomplete?.({
+            renderedBuffer: { getChannelData: () => samples },
+          });
+          return Promise.resolve({} as AudioBuffer);
+        }
+      }
+
+      (window as unknown as Record<string, unknown>).AudioContext = function FakeAudioContext() {};
+      (window as unknown as Record<string, unknown>).OfflineAudioContext = FakeOfflineAudioContext;
+    }
+
+    function makeAudioSamples(value = 0.01): Float32Array {
+      const samples = new Float32Array(44100);
+      for (let i = 4500; i < 5000; i++) samples[i] = value;
+      return samples;
+    }
+
+    it('does not report stable repeated audio output', async () => {
+      const originalAudioContext = Object.getOwnPropertyDescriptor(window, 'AudioContext');
+      const originalOfflineAudioContext = Object.getOwnPropertyDescriptor(window, 'OfflineAudioContext');
+      installFakeAudioContexts([makeAudioSamples(), makeAudioSamples()]);
+
+      try {
+        await expect(checkAudioFingerprint()).resolves.toBe(false);
+      } finally {
+        restoreObjectProperty(window, 'AudioContext', originalAudioContext);
+        restoreObjectProperty(window, 'OfflineAudioContext', originalOfflineAudioContext);
+      }
+    });
+
+    it('detects nondeterministic audio output as noise evidence', async () => {
+      const originalAudioContext = Object.getOwnPropertyDescriptor(window, 'AudioContext');
+      const originalOfflineAudioContext = Object.getOwnPropertyDescriptor(window, 'OfflineAudioContext');
+      const first = makeAudioSamples();
+      const second = makeAudioSamples();
+      second[4700] = 0.02;
+      installFakeAudioContexts([first, second]);
+
+      try {
+        const result = await checkAudioFingerprint();
+        expect(result).not.toBe(false);
+        if (result !== false) {
+          expect(result.reason).toBe('nonDeterministicAudio');
+          expect(result.artifactId).toBe('audio:noise-stability');
+          expect(result.severity).toBe('medium');
+          expect(result.evidenceFamily).toBe('audio-output-manipulation');
+          expect(result.differingSamples).toBe(1);
+        }
+      } finally {
+        restoreObjectProperty(window, 'AudioContext', originalAudioContext);
+        restoreObjectProperty(window, 'OfflineAudioContext', originalOfflineAudioContext);
       }
     });
   });

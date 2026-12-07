@@ -26,7 +26,7 @@ The JSON output now includes build metadata:
   "detector": {
     "name": "bot-web-challenge",
     "version": "0.1.0",
-    "schemaVersion": 3,
+    "schemaVersion": 4,
     "buildTime": "2026-04-30T12:34:56.000Z",
     "gitCommit": "abc1234",
     "gitBranch": "main"
@@ -39,7 +39,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 ### Pages
 
 - **`index.html`** - Landing page linking to all three modes
-- **`static.html`** - Static fingerprinting tests (40 bot detection signals)
+- **`static.html`** - Static fingerprinting tests (50 bot detection signals)
 - **`interactions.html`** - Interaction-based tests (mouse, typing, timing analysis)
 - **`challenge.html`** - Adversarial mode: randomized, nonce-bound detector subset; only the fused risk/coverage summary is disclosed
 
@@ -61,12 +61,16 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `isWebGLInconsistent` | Detects SwiftShader/llvmpipe renderers |
 | `isAutomatedWithCDP` | Detects CDP automation markers |
 | `isAutomatedViaStackTrace` | Classifies `Error.prepareStackTrace` handlers |
-| `hasCanvasAvailabilityIssue` | Validates canvas API availability |
-| `hasAudioFingerprintIssue` | Detects headless audio output |
+| `hasCanvasAvailabilityIssue` | Validates canvas API availability and repeated-output stability |
+| `hasCanvasSolidFillNoise` | Detects deterministic sparse noise in exact solid-fill Canvas/WebGL readbacks |
+| `hasAudioFingerprintIssue` | Detects headless audio output and repeated-render instability |
+| `hasAudioSilenceNoise` | Detects non-zero samples in digitally silent offline audio |
 | `hasInconsistentClientHints` | Checks low-entropy User-Agent Client Hints consistency |
 | `hasHighEntropyClientHintsCoherence` | Checks high-entropy User-Agent Client Hints coherence (contradictions are medium) |
 | `hasInconsistentGPUFeatures` | Detects software rendering |
 | `hasWebGLWebGPUCoherence` | Compares WebGL and WebGPU adapter information |
+| `hasWebGLContextCoherence` | Compares WebGL/WebGL2 vendor and renderer coherence |
+| `hasWebGLShaderBackendIncoherence` | Compares claimed D3D11 renderer identity with shader precision/backend shape |
 | `isIframeOverridden` | Detects anti-detection scripts |
 | `hasBlobIframeCDPIssue` | Detects CDP/automation leaks via blob URL iframe |
 | `isAutomatedWithCDPInWebWorker` | Detects CDP markers in Web Workers |
@@ -78,6 +82,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `hasTouchInconsistency` | Detects touch capability inconsistent with User-Agent |
 | `hasSuspiciousWeakSignals` | Collective weak signal analysis |
 | `hasNavigatorIntegrityViolation` | Inspects navigator property descriptors for tampering |
+| `hasBrowserAPISurfaceMismatch` | Detects Firefox/Chromium API surface contradictions with the User-Agent engine claim |
 | `hasRuntimeAPIIntegrityViolation` | Detects non-native runtime API tampering, scored by high/low diagnostic value |
 | `hasPermissionsInconsistency` | Checks Permissions API state and validates PermissionStatus object integrity |
 | `hasMediaDeviceInfoIntegrity` | Validates MediaDeviceInfo object semantics and property descriptors |
@@ -85,6 +90,11 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `hasPluginsMimeTypesIssue` | Validates `navigator.plugins`/`navigator.mimeTypes` on desktop Chrome |
 | `hasLocaleTimezoneIntlIssue` | Checks locale, timezone, and Intl coherence |
 | `hasViewportScreenCoherenceIssue` | Checks viewport, screen, DPR, and orientation coherence |
+| `hasScreenMediaQueryIncoherence` | Checks screen dimensions against CSS device-width/device-height media queries |
+| `hasGeometryReadbackNoise` | Detects uniform subpixel shifts in integer DOM geometry readbacks |
+| `hasStorageQuotaAnomaly` | Flags unusually small desktop Chromium storage quotas (weak) |
+| `hasNavigationTimingIncoherence` | Detects a narrow zero-DNS/connect-gap proxy-like navigation timing shape (weak) |
+| `hasSpeechVoiceCoherenceIssue` | Reports empty desktop platform speech-voice inventories as informational evidence |
 | `hasAutomationGlobalsExtended` | Detects extended automation globals (`domAutomation`, `__webdriver_*`, etc.) |
 | `checkTimingIntegrity` | Cross-realm `performance.now()` tight-loop and clock-coherence analysis |
 
@@ -97,6 +107,8 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 > - `hasCanvasAvailabilityIssue`
 > - `hasAudioFingerprintIssue`
 > - `hasHighHardwareConcurrency`
+> - `hasStorageQuotaAnomaly`
+> - `hasNavigationTimingIncoherence`
 >
 > These should be interpreted as supporting evidence only when combined with stronger indicators like `navigator.webdriver`, known bot user agents, or CDP markers.
 
@@ -109,6 +121,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `suspiciousClientSideBehavior` | Mouse path analysis, form timing |
 | `superHumanSpeed` | Typing speed > 15 CPS |
 | `hasCDPMouseLeak` | Detects CDP screen coordinate leak |
+| `hasCDPInputFidelityIssue` | Detects input-fidelity artifacts: zero mouse pressure, missing keyboard code shape, single-event coalescing in very high-rate input, and impossible input timestamps |
 | `hasAdvancedBotSignals` | Synthetic events, exact-center clicks, uniform keystrokes |
 
 ### Privacy Note for Interaction Tracking
@@ -150,6 +163,16 @@ Runs the dev server on `http://localhost:5173`.
 npm run typecheck
 npm run test
 npm run build
+```
+
+Real-browser regression tests are also available. Install the Playwright
+browser binaries once, then run either the full matrix or the Chromium smoke
+project:
+
+```bash
+npx playwright install chromium firefox webkit
+npm run test:browser
+npm run test:browser:chromium
 ```
 
 The built site will be in the `dist/` directory.
@@ -194,7 +217,7 @@ Click "Show JSON Output" or "Copy JSON" to get machine-readable results:
   "detector": {
     "name": "bot-web-challenge",
     "version": "0.1.0",
-    "schemaVersion": 3,
+    "schemaVersion": 4,
     "buildTime": "...",
     "gitCommit": "...",
     "gitBranch": "..."

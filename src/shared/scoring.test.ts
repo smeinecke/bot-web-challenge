@@ -207,4 +207,42 @@ describe('evidence-fusion scoring', () => {
     expect(scoring.summary.confidence).toBe(1);
     expect(scoring.summary.coverage).toBe(100);
   });
+
+  it('correlated medium findings in one evidence family do not satisfy category independence', () => {
+    const findings = [
+      f({ ...finding('medium', 'api-integrity', 'runtime-api:integrity', 'main', 'runtime-api-tampering', 'Audio API hook'), evidenceFamily: 'audio-output-manipulation' }),
+      f({ ...finding('medium', 'fingerprint', 'audio:noise-stability', 'main', 'nonDeterministicAudio', 'Audio output differs'), evidenceFamily: 'audio-output-manipulation' }),
+    ];
+    const scoring = summarizeResults(rawBase, findings);
+    expect(scoring.summary.verdict).toBe('suspicious');
+    expect(scoring.summary.verdict).not.toBe('bot');
+    expect(scoring.summary.independentCategoryCount).toBe(2);
+    expect(scoring.summary.independentEvidenceGroupCount).toBe(1);
+    expect(scoring.summary.verdictRule).toContain('family:audio-output-manipulation');
+  });
+
+  it('an independent medium finding outside the evidence family still corroborates', () => {
+    const findings = [
+      f({ ...finding('medium', 'api-integrity', 'runtime-api:integrity', 'main', 'runtime-api-tampering', 'Audio API hook'), evidenceFamily: 'audio-output-manipulation' }),
+      f({ ...finding('medium', 'fingerprint', 'audio:noise-stability', 'main', 'nonDeterministicAudio', 'Audio output differs'), evidenceFamily: 'audio-output-manipulation' }),
+      f(finding('medium', 'environment', 'environment:other', 'main', 'environment-issue', 'Independent environment issue')),
+    ];
+    const scoring = summarizeResults(rawBase, findings);
+    expect(scoring.summary.verdict).toBe('bot');
+    expect(scoring.summary.independentCategoryCount).toBe(3);
+    expect(scoring.summary.independentEvidenceGroupCount).toBe(2);
+    expect(scoring.summary.verdictRule).toContain('two-independent-medium-categories');
+  });
+
+  it('correlated weak findings in one evidence family do not corroborate as independent categories', () => {
+    const findings = [
+      f({ ...finding('weak', 'browser-integrity', 'identity:a', 'main', 'identity-a', 'Identity A'), evidenceFamily: 'browser-identity-spoofing' }),
+      f({ ...finding('weak', 'api-integrity', 'identity:b', 'main', 'identity-b', 'Identity B'), evidenceFamily: 'browser-identity-spoofing' }),
+    ];
+    const scoring = summarizeResults(rawBase, findings);
+    expect(scoring.summary.verdict).toBe('human');
+    expect(scoring.summary.independentCategoryCount).toBe(2);
+    expect(scoring.summary.independentEvidenceGroupCount).toBe(1);
+  });
+
 });

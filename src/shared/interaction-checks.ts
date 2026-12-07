@@ -33,6 +33,22 @@ export interface TrackingState {
   clicksAtZero: number;
   suspiciousKeyEvents: number;
   keystrokeTimes: number[];
+  pointerMoveTimes: number[];
+  trustedMousePointerDowns: number;
+  zeroPressureTrustedMousePointerDowns: number;
+  trustedKeyDownsWithKey: number;
+  trustedKeyDownsMissingCode: number;
+  trustedKeyDownsMissingCodeAndKeyCode: number;
+  coalescedMouseMovesObserved: number;
+  coalescedMouseMovesSingle: number;
+  coalescedMouseMovesMultiple: number;
+  coalescedMouseMovesUnsupported: number;
+  trustedInputTimestampCount: number;
+  futureTrustedInputTimestamps: number;
+  maxFutureInputTimestampMs: number;
+  outOfOrderTrustedInputTimestamps: number;
+  lastTrustedPointerMoveTimestamp: number | null;
+  lastTrustedKeydownTimestamp: number | null;
   hasTrustedInput: boolean;
   hasTrustedFocus: boolean;
   hasTrustedChange: boolean;
@@ -70,6 +86,22 @@ export function createTrackingState(): TrackingState {
     clicksAtZero: 0,
     suspiciousKeyEvents: 0,
     keystrokeTimes: [],
+    pointerMoveTimes: [],
+    trustedMousePointerDowns: 0,
+    zeroPressureTrustedMousePointerDowns: 0,
+    trustedKeyDownsWithKey: 0,
+    trustedKeyDownsMissingCode: 0,
+    trustedKeyDownsMissingCodeAndKeyCode: 0,
+    coalescedMouseMovesObserved: 0,
+    coalescedMouseMovesSingle: 0,
+    coalescedMouseMovesMultiple: 0,
+    coalescedMouseMovesUnsupported: 0,
+    trustedInputTimestampCount: 0,
+    futureTrustedInputTimestamps: 0,
+    maxFutureInputTimestampMs: 0,
+    outOfOrderTrustedInputTimestamps: 0,
+    lastTrustedPointerMoveTimestamp: null,
+    lastTrustedKeydownTimestamp: null,
     hasTrustedInput: false,
     hasTrustedFocus: false,
     hasTrustedChange: false,
@@ -83,6 +115,79 @@ export function resetTracking(): void {
 function isEmailOrPasswordInput(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLInputElement)) return false;
   return target.type === 'email' || target.type === 'password' || target.id === 'email' || target.id === 'password';
+}
+
+function observeTrustedInputTimestamp(
+  e: MouseEvent | PointerEvent | KeyboardEvent,
+  kind: 'pointermove' | 'keydown'
+): void {
+  if (!Number.isFinite(e.timeStamp)) return;
+
+  tracking.trustedInputTimestampCount++;
+  try {
+    const futureMs = e.timeStamp - performance.now();
+    if (futureMs > 1) {
+      tracking.futureTrustedInputTimestamps++;
+      tracking.maxFutureInputTimestampMs = Math.max(tracking.maxFutureInputTimestampMs, futureMs);
+    }
+  } catch {
+    // Timestamp comparison is best-effort when performance.now is unavailable.
+  }
+
+  const last = kind === 'pointermove'
+    ? tracking.lastTrustedPointerMoveTimestamp
+    : tracking.lastTrustedKeydownTimestamp;
+  if (last !== null && e.timeStamp < last - 0.05) {
+    tracking.outOfOrderTrustedInputTimestamps++;
+  }
+  if (kind === 'pointermove') {
+    tracking.lastTrustedPointerMoveTimestamp = e.timeStamp;
+  } else {
+    tracking.lastTrustedKeydownTimestamp = e.timeStamp;
+  }
+}
+
+export function onPointerMove(e: PointerEvent): void {
+  if (!e.isTrusted) {
+    tracking.hasUntrustedEvent = true;
+    return;
+  }
+  if (e.pointerType !== 'mouse') return;
+  observeTrustedInputTimestamp(e, 'pointermove');
+
+  if (tracking.pointerMoveTimes.length < MAX_EVENTS) {
+    tracking.pointerMoveTimes.push(e.timeStamp);
+  }
+
+  let coalescedCount = -1;
+  if (typeof e.getCoalescedEvents === 'function') {
+    try {
+      coalescedCount = e.getCoalescedEvents().length;
+    } catch {
+      coalescedCount = -1;
+    }
+  }
+
+  if (coalescedCount > 0) {
+    tracking.coalescedMouseMovesObserved++;
+    if (coalescedCount === 1) tracking.coalescedMouseMovesSingle++;
+    if (coalescedCount > 1) tracking.coalescedMouseMovesMultiple++;
+  } else {
+    tracking.coalescedMouseMovesUnsupported++;
+  }
+}
+
+export function onPointerDown(e: PointerEvent): void {
+  if (!e.isTrusted) {
+    tracking.hasUntrustedEvent = true;
+    return;
+  }
+  if (e.pointerType !== 'mouse') return;
+
+  tracking.trustedMousePointerDowns++;
+  if (e.buttons !== 0 && e.pressure === 0) {
+    tracking.zeroPressureTrustedMousePointerDowns++;
+  }
 }
 
 export function onMouseMove(e: MouseEvent): void {
@@ -189,6 +294,17 @@ export function onMouseUp(e: MouseEvent): void {
 
 export function onKeyDown(e: KeyboardEvent): void {
   if (!e.isTrusted) tracking.hasUntrustedEvent = true;
+  if (e.isTrusted) observeTrustedInputTimestamp(e, 'keydown');
+
+  if (e.isTrusted && typeof e.key === 'string' && e.key.length > 0) {
+    tracking.trustedKeyDownsWithKey++;
+    if (e.code === '') {
+      tracking.trustedKeyDownsMissingCode++;
+      if (e.keyCode === 0) {
+        tracking.trustedKeyDownsMissingCodeAndKeyCode++;
+      }
+    }
+  }
 
   if (e.code === '' && e.key === '' && e.keyCode > 0) {
     tracking.suspiciousKeyEvents++;
@@ -278,6 +394,8 @@ export function startTracking(): void {
 
   document.addEventListener('mousemove', onMouseMove, { passive: true });
   document.addEventListener('mousedown', onMouseDown, { passive: true });
+  document.addEventListener('pointermove', onPointerMove, { passive: true });
+  document.addEventListener('pointerdown', onPointerDown, { passive: true });
   document.addEventListener('mouseup', onMouseUp, { passive: true });
   document.addEventListener('keydown', onKeyDown, { passive: true });
   document.addEventListener('keyup', onKeyUp, { passive: true });
@@ -295,6 +413,8 @@ export function stopTracking(): void {
   _listenersAttached = false;
   document.removeEventListener('mousemove', onMouseMove);
   document.removeEventListener('mousedown', onMouseDown);
+  document.removeEventListener('pointermove', onPointerMove);
+  document.removeEventListener('pointerdown', onPointerDown);
   document.removeEventListener('mouseup', onMouseUp);
   document.removeEventListener('keydown', onKeyDown);
   document.removeEventListener('keyup', onKeyUp);
@@ -575,6 +695,201 @@ export function analyzeAdvancedInteractionSignals(): DetectionResult {
     `Advanced interaction bot signals: ${allFlags.slice(0, 3).join(', ')}`,
     { signals: allFlags }
   );
+}
+
+function inputFidelityEvidenceFamily(result: DetectionResult): DetectionResult {
+  result.evidenceFamily = 'cdp-input-synthesis';
+  return result;
+}
+
+/**
+ * Analyze structural input-event fidelity artifacts left by raw CDP input.
+ * These checks never retain key/code values - only counts of structural shapes.
+ */
+export function analyzeCDPInputFidelity(): DetectionResult[] {
+  const results: DetectionResult[] = [];
+
+  if (tracking.trustedMousePointerDowns === 0) {
+    results.push(
+      notApplicable(
+        'cdp',
+        'cdp:pointer-pressure-zero',
+        'interaction',
+        'no-trusted-mouse-downs',
+        'No trusted mouse pointerdown events are available for pressure analysis'
+      )
+    );
+  } else if (tracking.zeroPressureTrustedMousePointerDowns > 0) {
+    const total = tracking.trustedMousePointerDowns;
+    const zero = tracking.zeroPressureTrustedMousePointerDowns;
+    const ratio = zero / total;
+    results.push(
+      inputFidelityEvidenceFamily(finding(
+        ratio >= 0.8 && total >= 2 ? 'medium' : 'weak',
+        'cdp',
+        'cdp:pointer-pressure-zero',
+        'interaction',
+        'mouse-pointerdown-pressure-zero',
+        'Trusted mouse pointerdown events report pressure exactly 0 while a button is active',
+        {
+          zeroPressureCount: zero,
+          trustedMousePointerDowns: total,
+          ratio: Math.round(ratio * 100) / 100,
+        }
+      ))
+    );
+  } else {
+    results.push(
+      pass(
+        'cdp',
+        'cdp:pointer-pressure-zero',
+        'interaction',
+        'pointer-pressure-plausible',
+        'Trusted mouse pointerdown events use nonzero pressure while pressed'
+      )
+    );
+  }
+
+  if (tracking.trustedKeyDownsWithKey === 0) {
+    results.push(
+      notApplicable(
+        'cdp',
+        'cdp:keyboard-code-missing',
+        'interaction',
+        'no-trusted-keydowns',
+        'No trusted keydown events with a key value are available for code-shape analysis'
+      )
+    );
+  } else if (tracking.trustedKeyDownsMissingCode > 0) {
+    const total = tracking.trustedKeyDownsWithKey;
+    const missing = tracking.trustedKeyDownsMissingCode;
+    const missingWithZeroKeyCode = tracking.trustedKeyDownsMissingCodeAndKeyCode;
+    const ratio = missing / total;
+    results.push(
+      inputFidelityEvidenceFamily(finding(
+        'weak',
+        'cdp',
+        'cdp:keyboard-code-missing',
+        'interaction',
+        'keydown-key-without-code',
+        'Trusted keydown events have a key value but an empty DOM code field',
+        {
+          missingCodeCount: missing,
+          missingCodeAndKeyCodeZeroCount: missingWithZeroKeyCode,
+          trustedKeyDownsWithKey: total,
+          ratio: Math.round(ratio * 100) / 100,
+          virtualKeyboardPossible: true,
+        }
+      ))
+    );
+  } else {
+    results.push(
+      pass(
+        'cdp',
+        'cdp:keyboard-code-missing',
+        'interaction',
+        'keyboard-code-present',
+        'Trusted keydown events with key values also expose DOM code values'
+      )
+    );
+  }
+
+  if (tracking.trustedInputTimestampCount < 3) {
+    results.push(
+      notApplicable(
+        'cdp',
+        'cdp:input-timestamp-anomaly',
+        'interaction',
+        'insufficient-input-timestamps',
+        'Not enough trusted input timestamps are available for clock-shape analysis'
+      )
+    );
+  } else if (tracking.futureTrustedInputTimestamps > 0 || tracking.outOfOrderTrustedInputTimestamps > 0) {
+    const total = tracking.trustedInputTimestampCount;
+    const future = tracking.futureTrustedInputTimestamps;
+    const outOfOrder = tracking.outOfOrderTrustedInputTimestamps;
+    const futureRatio = future / total;
+    results.push(
+      inputFidelityEvidenceFamily(finding(
+        future >= 2 && futureRatio >= 0.2 ? 'medium' : 'weak',
+        'cdp',
+        'cdp:input-timestamp-anomaly',
+        'interaction',
+        future > 0 ? 'future-input-timestamps' : 'out-of-order-input-timestamps',
+        'Trusted input event timestamps are positive-future or non-monotonic relative to the page clock',
+        {
+          trustedInputTimestampCount: total,
+          futureTrustedInputTimestamps: future,
+          futureRatio: Math.round(futureRatio * 100) / 100,
+          maxFutureInputTimestampMs: Math.round(tracking.maxFutureInputTimestampMs * 1000) / 1000,
+          outOfOrderTrustedInputTimestamps: outOfOrder,
+        }
+      ))
+    );
+  } else {
+    results.push(
+      pass(
+        'cdp',
+        'cdp:input-timestamp-anomaly',
+        'interaction',
+        'input-timestamps-plausible',
+        'Trusted input event timestamps are not positive-future or non-monotonic'
+      )
+    );
+  }
+
+  if (tracking.coalescedMouseMovesObserved < 20) {
+    results.push(
+      notApplicable(
+        'cdp',
+        'cdp:coalesced-pointer-single',
+        'interaction',
+        'insufficient-coalesced-pointer-data',
+        'Not enough pointermove events with getCoalescedEvents data are available'
+      )
+    );
+  } else {
+    let rapidIntervals = 0;
+    let intervalCount = 0;
+    for (let i = 1; i < tracking.pointerMoveTimes.length; i++) {
+      const delta = tracking.pointerMoveTimes[i] - tracking.pointerMoveTimes[i - 1];
+      if (delta >= 0) {
+        intervalCount++;
+        if (delta <= 5) rapidIntervals++;
+      }
+    }
+    const rapidRatio = intervalCount > 0 ? rapidIntervals / intervalCount : 0;
+    if (tracking.coalescedMouseMovesMultiple === 0 && rapidRatio >= 0.7) {
+      results.push(
+        inputFidelityEvidenceFamily(finding(
+          'weak',
+          'cdp',
+          'cdp:coalesced-pointer-single',
+          'interaction',
+          'rapid-moves-never-coalesced',
+          'Very high-rate trusted mousemove stream never produces multi-event getCoalescedEvents batches',
+          {
+            observedMoves: tracking.coalescedMouseMovesObserved,
+            singleMoveBatches: tracking.coalescedMouseMovesSingle,
+            multiMoveBatches: tracking.coalescedMouseMovesMultiple,
+            rapidIntervalRatio: Math.round(rapidRatio * 100) / 100,
+          }
+        ))
+      );
+    } else {
+      results.push(
+        pass(
+          'cdp',
+          'cdp:coalesced-pointer-single',
+          'interaction',
+          'coalesced-pointer-shape-plausible',
+          'Pointermove coalesced-event shape is not uniformly single-event'
+        )
+      );
+    }
+  }
+
+  return results;
 }
 
 export function analyzeCDPMouseLeak(): DetectionResult {

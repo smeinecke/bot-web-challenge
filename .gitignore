@@ -25,6 +25,7 @@ Thumbs.db
 
 # Test coverage
 coverage/
+test-results/
 
 # Browser automation artifacts
 .playwright-mcp/

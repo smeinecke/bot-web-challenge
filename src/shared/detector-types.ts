@@ -85,6 +85,12 @@ export interface DetectionResult {
    */
   verdictImpact?: VerdictImpact;
 
+  /**
+   * Optional causal evidence family. Results in the same family are treated
+   * as correlated when scoring independent evidence, even across categories.
+   */
+  evidenceFamily?: string;
+
   /** Optional 0-1 confidence. */
   confidence?: number;
 
@@ -115,6 +121,7 @@ export interface RawObjectFinding {
   category?: DetectionCategory | string;
   inconclusive?: boolean;
   confidence?: number | string;
+  evidenceFamily?: string;
   evidence?: DetectionEvidence;
   findings?: DetectionResult[];
   [key: string]: unknown;
@@ -168,8 +175,10 @@ export interface DetectorSummary {
   criticalChecksNotApplicable: number;
   /** Number of unique scored artifacts. */
   uniqueEvidenceCount: number;
-  /** Number of independent categories represented in scored artifacts. */
+  /** Number of distinct categories represented in scored artifacts. */
   independentCategoryCount: number;
+  /** Number of independent evidence groups after causal-family correlation. */
+  independentEvidenceGroupCount: number;
 
   /** Human-readable rule that produced the final verdict. */
   verdictRule: string;

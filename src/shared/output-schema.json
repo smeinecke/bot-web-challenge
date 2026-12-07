@@ -11,7 +11,7 @@
       "properties": {
         "name": { "type": "string" },
         "version": { "type": "string" },
-        "schemaVersion": { "type": "integer", "minimum": 3 },
+        "schemaVersion": { "type": "integer", "minimum": 4 },
         "buildTime": { "type": "string", "format": "date-time" },
         "gitCommit": { "type": "string" },
         "gitBranch": { "type": "string" }
@@ -59,6 +59,7 @@
         "reason": { "type": "string" },
         "description": { "type": "string" },
         "verdictImpact": { "type": "string", "enum": ["corroborating", "standalone"] },
+        "evidenceFamily": { "type": "string" },
         "confidence": { "type": "number" },
         "evidence": { "type": "object" },
         "detectorId": { "type": "string" },
@@ -101,6 +102,7 @@
         "category": { "type": "string" },
         "scoreContribution": { "type": "number" },
         "verdictImpact": { "type": "string", "enum": ["corroborating", "standalone"] },
+        "evidenceFamily": { "type": "string" },
         "detectorIds": {
           "type": "array",
           "items": { "type": "string" }
@@ -118,7 +120,7 @@
         "infoFindings", "weakFindings", "mediumFindings", "strongFindings", "hardFindings",
         "score", "verdict", "risk", "confidence", "botDetected", "suspicious", "coverage",
         "criticalChecksTotal", "criticalChecksCompleted", "criticalChecksInconclusive", "criticalChecksNotApplicable",
-        "uniqueEvidenceCount", "independentCategoryCount", "verdictRule"
+        "uniqueEvidenceCount", "independentCategoryCount", "independentEvidenceGroupCount", "verdictRule"
       ],
       "properties": {
         "totalTests": { "type": "integer" },
@@ -144,6 +146,7 @@
         "criticalChecksNotApplicable": { "type": "integer" },
         "uniqueEvidenceCount": { "type": "integer" },
         "independentCategoryCount": { "type": "integer" },
+        "independentEvidenceGroupCount": { "type": "integer" },
         "verdictRule": { "type": "string" }
       }
     }

@@ -2,7 +2,7 @@
  * Centralized evidence-fusion scoring module for detector results.
  *
  * The scoring engine consumes normalized `DetectionResult[]` values. It
- * deduplicates artifacts by identity, evaluates categories independently,
+ * deduplicates artifacts by identity, evaluates independent evidence groups,
  * applies cross-context corroboration, and produces a verdict and summary.
  */
 import type {
@@ -71,6 +71,7 @@ function deduplicateArtifacts(findings: DetectionResult[]): DetectionResult[] {
   // Detector IDs accumulate independently of which finding becomes the
   // representative, so a higher-severity replacement cannot drop reporters.
   const detectorIdsByKey = new Map<string, Set<string>>();
+  const evidenceFamiliesByKey = new Map<string, Set<string>>();
 
   for (const f of findings) {
     if (f.status !== 'finding') continue;
@@ -92,11 +93,20 @@ function deduplicateArtifacts(findings: DetectionResult[]): DetectionResult[] {
       ids.add(f.detectorId);
       detectorIdsByKey.set(key, ids);
     }
+    if (typeof f.evidenceFamily === 'string' && f.evidenceFamily.length > 0) {
+      const families = evidenceFamiliesByKey.get(key) ?? new Set<string>();
+      families.add(f.evidenceFamily);
+      evidenceFamiliesByKey.set(key, families);
+    }
   }
 
   for (const [key, artifact] of byKey) {
     const ids = detectorIdsByKey.get(key);
     if (ids && ids.size > 0) artifact.detectorIds = Array.from(ids).sort();
+    const families = evidenceFamiliesByKey.get(key);
+    if (!artifact.evidenceFamily && families?.size === 1) {
+      artifact.evidenceFamily = Array.from(families)[0];
+    }
   }
 
   return Array.from(byKey.values());
@@ -124,31 +134,85 @@ function crossContextBonus(scoredArtifacts: DetectionResult[]): number {
   return bonus;
 }
 
-interface CategoryEvidence {
-  category: DetectionCategory;
+interface IndependentEvidenceGroup {
+  key: string;
+  label: string;
+  categories: DetectionCategory[];
+  evidenceFamilies: string[];
   maxSeverity: DetectionSeverity;
   count: number;
 }
 
-function collectCategoryEvidence(scoredArtifacts: DetectionResult[]): CategoryEvidence[] {
-  const byCategory = new Map<DetectionCategory, CategoryEvidence>();
+/**
+ * Collect independent evidence groups. Same-category artifacts are never
+ * independent from one another. Explicit evidence families additionally merge
+ * correlated observations across category boundaries.
+ */
+function collectIndependentEvidenceGroups(scoredArtifacts: DetectionResult[]): IndependentEvidenceGroup[] {
+  const artifacts = scoredArtifacts.filter(
+    a => a.status === 'finding' && a.severity !== 'info'
+  );
+  const parent = artifacts.map((_, i) => i);
 
-  for (const a of scoredArtifacts) {
-    if (a.status !== 'finding') continue;
-    if (a.severity === 'info') continue;
+  const find = (x: number): number => {
+    if (parent[x] !== x) parent[x] = find(parent[x]);
+    return parent[x];
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
 
-    let ev = byCategory.get(a.category);
-    if (!ev) {
-      ev = { category: a.category, maxSeverity: a.severity, count: 0 };
-      byCategory.set(a.category, ev);
+  const firstByCategory = new Map<DetectionCategory, number>();
+  const firstByFamily = new Map<string, number>();
+  artifacts.forEach((artifact, index) => {
+    const categoryFirst = firstByCategory.get(artifact.category);
+    if (categoryFirst === undefined) {
+      firstByCategory.set(artifact.category, index);
+    } else {
+      union(index, categoryFirst);
     }
-    ev.count++;
-    if (severityRank(a.severity) > severityRank(ev.maxSeverity)) {
-      ev.maxSeverity = a.severity;
-    }
-  }
 
-  return Array.from(byCategory.values()).sort((a, b) =>
+    if (typeof artifact.evidenceFamily === 'string' && artifact.evidenceFamily.length > 0) {
+      const familyFirst = firstByFamily.get(artifact.evidenceFamily);
+      if (familyFirst === undefined) {
+        firstByFamily.set(artifact.evidenceFamily, index);
+      } else {
+        union(index, familyFirst);
+      }
+    }
+  });
+
+  const byRoot = new Map<number, DetectionResult[]>();
+  artifacts.forEach((artifact, index) => {
+    const root = find(index);
+    const list = byRoot.get(root) ?? [];
+    list.push(artifact);
+    byRoot.set(root, list);
+  });
+
+  return Array.from(byRoot.entries()).map(([root, groupArtifacts]) => {
+    const categories = Array.from(new Set(groupArtifacts.map(a => a.category))).sort();
+    const evidenceFamilies = Array.from(
+      new Set(groupArtifacts.map(a => a.evidenceFamily).filter((f): f is string => typeof f === 'string' && f.length > 0))
+    ).sort();
+    const maxSeverity = groupArtifacts.reduce<DetectionSeverity>(
+      (max, a) => severityRank(a.severity) > severityRank(max) ? a.severity : max,
+      'info'
+    );
+    const label = evidenceFamilies.length > 0
+      ? `family:${evidenceFamilies.join('+')}`
+      : categories[0];
+    return {
+      key: `${root}:${label}`,
+      label,
+      categories,
+      evidenceFamilies,
+      maxSeverity,
+      count: groupArtifacts.length,
+    };
+  }).sort((a, b) =>
     severityRank(b.maxSeverity) - severityRank(a.maxSeverity)
   );
 }
@@ -173,7 +237,7 @@ function computeDisplayScore(scoredArtifacts: DetectionResult[]): number {
 function decideVerdict(
   scoredArtifacts: DetectionResult[],
   allFindings: DetectionResult[],
-  categoryEvidence: CategoryEvidence[]
+  evidenceGroups: IndependentEvidenceGroup[]
 ): VerdictDecision {
   const displayScore = computeDisplayScore(scoredArtifacts);
 
@@ -221,16 +285,16 @@ function decideVerdict(
     };
   }
 
-  const mediumPlusCategories = categoryEvidence.filter(
+  const mediumPlusGroups = evidenceGroups.filter(
     e => e.maxSeverity === 'medium' || e.maxSeverity === 'strong' || e.maxSeverity === 'hard'
   );
-  const weakCategories = categoryEvidence.filter(e => e.maxSeverity === 'weak');
+  const weakGroups = evidenceGroups.filter(e => e.maxSeverity === 'weak');
 
   // 3. Two independent medium-or-strong categories.
-  if (mediumPlusCategories.length >= 2) {
+  if (mediumPlusGroups.length >= 2) {
     return {
       verdict: 'bot',
-      rule: `two-independent-medium-categories:${mediumPlusCategories.map(c => c.category).join(',')}`,
+      rule: `two-independent-medium-categories:${mediumPlusGroups.map(c => c.label).join(',')}`,
       score: displayScore,
       displayScore,
     };
@@ -240,13 +304,13 @@ function decideVerdict(
   //    independent categories (and those weak categories must not be the
   //    medium-plus category). Strong non-direct evidence must corroborate at
   //    least as strongly as medium evidence.
-  if (mediumPlusCategories.length === 1) {
-    const mediumCat = mediumPlusCategories[0].category;
-    const independentWeak = weakCategories.filter(w => w.category !== mediumCat);
+  if (mediumPlusGroups.length === 1) {
+    const mediumGroup = mediumPlusGroups[0].key;
+    const independentWeak = weakGroups.filter(w => w.key !== mediumGroup);
     if (independentWeak.length >= 2) {
       return {
         verdict: 'bot',
-        rule: `medium-plus-weak:${mediumCat}+${independentWeak.map(w => w.category).join(',')}`,
+        rule: `medium-plus-weak:${mediumPlusGroups[0].label}+${independentWeak.map(w => w.label).join(',')}`,
         score: displayScore,
         displayScore,
       };
@@ -254,10 +318,10 @@ function decideVerdict(
   }
 
   // 5. Weak findings from several independent categories corroborate.
-  if (weakCategories.length >= 3) {
+  if (weakGroups.length >= 3) {
     return {
       verdict: 'bot',
-      rule: `weak-corroboration:${weakCategories.map(w => w.category).join(',')}`,
+      rule: `weak-corroboration:${weakGroups.map(w => w.label).join(',')}`,
       score: displayScore,
       displayScore,
     };
@@ -280,19 +344,19 @@ function decideVerdict(
 
   // 7. Suspicious: a single medium category, or weak findings from at least two
   //    independent categories, or one medium category plus any weak corroboration.
-  if (mediumPlusCategories.length === 1) {
+  if (mediumPlusGroups.length === 1) {
     return {
       verdict: 'suspicious',
-      rule: `single-medium-category:${mediumPlusCategories.map(c => c.category).join(',')}`,
+      rule: `single-medium-category:${mediumPlusGroups.map(c => c.label).join(',')}`,
       score: displayScore,
       displayScore: displayScore,
     };
   }
 
-  if (weakCategories.length >= 2) {
+  if (weakGroups.length >= 2) {
     return {
       verdict: 'suspicious',
-      rule: `two-weak-categories:${weakCategories.map(w => w.category).join(',')}`,
+      rule: `two-weak-categories:${weakGroups.map(w => w.label).join(',')}`,
       score: displayScore,
       displayScore: displayScore,
     };
@@ -418,9 +482,9 @@ export function summarizeResults(
   findings: DetectionResult[]
 ): ScoringResult {
   const scoredArtifacts = deduplicateArtifacts(findings);
-  const categoryEvidence = collectCategoryEvidence(scoredArtifacts);
+  const evidenceGroups = collectIndependentEvidenceGroups(scoredArtifacts);
 
-  const { verdict, rule, score, displayScore } = decideVerdict(scoredArtifacts, findings, categoryEvidence);
+  const { verdict, rule, score, displayScore } = decideVerdict(scoredArtifacts, findings, evidenceGroups);
 
   const counts = {
     info: 0,
@@ -488,7 +552,12 @@ export function summarizeResults(
   const uniqueEvidenceCount = scoredArtifacts.filter(
     a => a.status === 'finding' && a.severity !== 'info'
   ).length;
-  const independentCategoryCount = categoryEvidence.length;
+  const independentCategoryCount = new Set(
+    scoredArtifacts
+      .filter(a => a.status === 'finding' && a.severity !== 'info')
+      .map(a => a.category)
+  ).size;
+  const independentEvidenceGroupCount = evidenceGroups.length;
 
   const risk = computeRisk(verdict, scoredArtifacts);
   const confidence = computeConfidence(displayScore, coverage);
@@ -517,6 +586,7 @@ export function summarizeResults(
     criticalChecksNotApplicable: criticalNotApplicable,
     uniqueEvidenceCount,
     independentCategoryCount,
+    independentEvidenceGroupCount,
     verdictRule: rule,
   };
 

@@ -15,3 +15,5 @@ export * from './challenge';
 export * from './cross-realm';
 export * from './gpu-coherence';
 export * from './timing-checks';
+export * from './output-noise-checks';
+export * from './platform-coherence-checks';

@@ -1,10 +1,30 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { getStaticDetectors, getAllDetectors, getInteractionDetectors, runDetectors } from './detector-registry';
+import { TEST_DESCRIPTIONS } from './test-descriptions';
 import { summarizeResults } from './scoring';
 import { createResultElement } from './ui-rendering';
 import { type NormalizedTestResult } from './detector-types';
 
 describe('detector registry', () => {
+
+  it('detector counts, descriptions, and documentation stay synchronized', () => {
+    const staticCount = getStaticDetectors().length;
+    const interactionCount = getAllDetectors().length - staticCount;
+    const readme = readFileSync('README.md', 'utf8');
+    const agents = readFileSync('AGENTS.md', 'utf8');
+
+    expect(staticCount).toBe(50);
+    expect(interactionCount).toBe(7);
+    expect(readme).toContain('(50 bot detection signals)');
+    expect(agents).toContain('50 static detectors and 7 interaction detectors');
+
+    const missingDescriptions = getAllDetectors()
+      .map(d => d.id)
+      .filter(id => !(id in TEST_DESCRIPTIONS));
+    expect(missingDescriptions).toEqual([]);
+  });
+
   it('static and interaction configurations contain the same static detector IDs', () => {
     const staticIds = new Set(getStaticDetectors().map(d => d.id));
     const interactionIds = new Set(getInteractionDetectors().map(d => d.id));
@@ -17,7 +37,7 @@ describe('detector registry', () => {
   it('static and interaction configurations have the same static detector IDs in the same order', () => {
     const staticIds = getStaticDetectors().map(d => d.id);
     const interactionStaticIds = getInteractionDetectors()
-      .filter(d => !['insufficientObservationWindow', 'lowObservationSubmission', 'suspiciousClientSideBehavior', 'superHumanSpeed', 'hasCDPMouseLeak', 'hasAdvancedBotSignals'].includes(d.id))
+      .filter(d => !['insufficientObservationWindow', 'lowObservationSubmission', 'suspiciousClientSideBehavior', 'superHumanSpeed', 'hasCDPMouseLeak', 'hasCDPInputFidelityIssue', 'hasAdvancedBotSignals'].includes(d.id))
       .map(d => d.id);
     expect(interactionStaticIds).toEqual(staticIds);
   });
@@ -123,4 +143,38 @@ describe('detector registry', () => {
     expect(findings).toHaveLength(1);
     expect(findings[0].status).toBe('not-applicable');
   });
+
+  it('registry-level evidenceFamily is applied to normalized results', async () => {
+    const { findings } = await runDetectors([
+      {
+        id: 'familyDet',
+        artifactId: 'family:artifact',
+        category: 'fingerprint',
+        evidenceFamily: 'test-family',
+        context: 'main',
+        critical: false,
+        isAsync: false,
+        run: () => true,
+      },
+    ]);
+    expect(findings[0].evidenceFamily).toBe('test-family');
+  });
+
+  it('legacy object evidenceFamily is propagated and kept out of evidence', async () => {
+    const { findings } = await runDetectors([
+      {
+        id: 'dynamicFamilyDet',
+        artifactId: 'dynamic-family:artifact',
+        category: 'fingerprint',
+        context: 'main',
+        critical: false,
+        isAsync: false,
+        run: () => ({ severity: 'medium', evidenceFamily: 'dynamic-family', marker: 'kept' }),
+      },
+    ]);
+    expect(findings[0].evidenceFamily).toBe('dynamic-family');
+    expect(findings[0].evidence?.evidenceFamily).toBeUndefined();
+    expect(findings[0].evidence?.marker).toBe('kept');
+  });
+
 });

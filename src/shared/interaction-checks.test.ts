@@ -9,6 +9,9 @@ import {
   onMouseMove,
   analyzeLowObservationSubmission,
   analyzeSuspiciousClientSideBehavior,
+  analyzeCDPInputFidelity,
+  onPointerDown,
+  onPointerMove,
 } from './interaction-checks';
 import { summarizeResults } from './scoring';
 
@@ -127,6 +130,66 @@ describe('interaction checks', () => {
         expect('target' in e).toBe(false);
         expect('value' in e).toBe(false);
       }
+    });
+  });
+
+  describe('CDP input fidelity', () => {
+    it('detects zero pressure and key-without-code without retaining key or code values', () => {
+      onPointerDown({ isTrusted: true, pointerType: 'mouse', buttons: 1, pressure: 0 } as PointerEvent);
+      onPointerDown({ isTrusted: true, pointerType: 'mouse', buttons: 1, pressure: 0 } as PointerEvent);
+      onKeyDown({ isTrusted: true, key: 'Enter', code: '', keyCode: 0 } as KeyboardEvent);
+      onKeyDown({ isTrusted: true, key: 'a', code: '', keyCode: 0 } as KeyboardEvent);
+
+      const results = analyzeCDPInputFidelity();
+      const pressure = results.find(r => r.artifactId === 'cdp:pointer-pressure-zero');
+      const keyboard = results.find(r => r.artifactId === 'cdp:keyboard-code-missing');
+      expect(pressure?.status).toBe('finding');
+      expect(pressure?.severity).toBe('medium');
+      expect(keyboard?.status).toBe('finding');
+      expect(keyboard?.severity).toBe('weak');
+      expect(JSON.stringify(tracking.keyEvents)).not.toContain('Enter');
+      expect(JSON.stringify(tracking.keyEvents)).not.toContain('KeyA');
+    });
+
+    it('detects uniformly single-event rapid coalesced pointer batches as weak evidence', () => {
+      for (let i = 0; i < 25; i++) {
+        const event = {
+          isTrusted: true,
+          pointerType: 'mouse',
+          timeStamp: i * 4,
+          getCoalescedEvents: () => [{}],
+        } as unknown as PointerEvent;
+        onPointerMove(event);
+      }
+
+      const result = analyzeCDPInputFidelity().find(r => r.artifactId === 'cdp:coalesced-pointer-single');
+      expect(result?.status).toBe('finding');
+      expect(result?.severity).toBe('weak');
+      expect(result?.reason).toBe('rapid-moves-never-coalesced');
+    });
+
+
+    it('detects positive-future trusted input timestamps without storing event content', () => {
+      const base = performance.now() + 2;
+      for (let i = 0; i < 4; i++) {
+        onPointerMove({
+          isTrusted: true,
+          pointerType: 'mouse',
+          timeStamp: base + i * 0.5,
+          getCoalescedEvents: () => [{}],
+        } as unknown as PointerEvent);
+      }
+
+      const result = analyzeCDPInputFidelity().find(r => r.artifactId === 'cdp:input-timestamp-anomaly');
+      expect(result?.status).toBe('finding');
+      expect(result?.reason).toBe('future-input-timestamps');
+      expect(['weak', 'medium']).toContain(result?.severity);
+    });
+
+    it('does not flag pressure-supporting mouse input', () => {
+      onPointerDown({ isTrusted: true, pointerType: 'mouse', buttons: 1, pressure: 0.5 } as PointerEvent);
+      const result = analyzeCDPInputFidelity().find(r => r.artifactId === 'cdp:pointer-pressure-zero');
+      expect(result?.status).toBe('passed');
     });
   });
 });

@@ -14,10 +14,12 @@ interface WebGLRendererInfo {
   renderer?: string;
 }
 
-function getWebGLUnmaskedInfo(): WebGLRendererInfo | null {
+function getWebGLUnmaskedInfo(contextType: 'webgl' | 'webgl2' = 'webgl'): WebGLRendererInfo | null {
   try {
     const canvas = document.createElement('canvas');
-    const gl = (canvas.getContext('webgl') || canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+    const gl = (contextType === 'webgl2'
+      ? canvas.getContext('webgl2')
+      : canvas.getContext('webgl') || canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
     if (!gl) return null;
 
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -41,6 +43,224 @@ function looksLikeSoftwareAdapter(info: GPUAdapterInfo): boolean {
   if (info.isFallbackAdapter === true) return true;
   const text = `${info.vendor ?? ''} ${info.architecture ?? ''} ${info.device ?? ''} ${info.description ?? ''}`.toLowerCase();
   return SOFTWARE_RENDERERS.some((s) => text.includes(s.toLowerCase())) || text.includes('fallback');
+}
+
+export function checkWebGLContextCoherence(): DetectionResult | false {
+  const artifactId = 'gpu:webgl-context-coherence';
+  try {
+    const webgl = getWebGLUnmaskedInfo('webgl');
+    const webgl2 = getWebGLUnmaskedInfo('webgl2');
+
+    if (!webgl || !webgl2) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'webgl-context-missing',
+        'WebGL or WebGL2 is not available for context coherence comparison'
+      );
+    }
+
+    if (!webgl.vendor || !webgl.renderer || !webgl2.vendor || !webgl2.renderer) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'webgl-info-missing',
+        'WebGL vendor/renderer information is missing or redacted'
+      );
+    }
+
+    const vendorMismatch = webgl.vendor !== webgl2.vendor;
+    const rendererMismatch = webgl.renderer !== webgl2.renderer;
+    const softwareMismatch = looksLikePhysicalGPU(webgl) !== looksLikePhysicalGPU(webgl2);
+
+    if (vendorMismatch || rendererMismatch) {
+      return finding(
+        vendorMismatch || softwareMismatch ? 'medium' : 'weak',
+        'fingerprint',
+        artifactId,
+        'main',
+        vendorMismatch ? 'webgl-vendor-mismatch' : 'webgl-renderer-mismatch',
+        'WebGL and WebGL2 report inconsistent adapter information',
+        { webgl, webgl2, vendorMismatch, rendererMismatch, softwareMismatch }
+      );
+    }
+
+    return false;
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'webgl-context-inspection-error',
+      `WebGL context coherence check failed: ${(e as Error).message}`
+    );
+  }
+}
+
+function inferVendorFamily(text: string): string | null {
+  const value = text.toLowerCase();
+  if (/nvidia|geforce|quadro|rtx\b|gtx\b/.test(value)) return 'nvidia';
+  if (/\bamd\b|\bati\b|radeon/.test(value)) return 'amd';
+  if (/intel|iris|uhd graphics|hd graphics/.test(value)) return 'intel';
+  if (/apple|\bmetal\b/.test(value)) return 'apple';
+  if (/qualcomm|adreno/.test(value)) return 'qualcomm';
+  if (/\barm\b|\bmali\b/.test(value)) return 'arm';
+  if (/powervr|imagination/.test(value)) return 'imagination';
+  return null;
+}
+
+interface ShaderPrecisionObservation {
+  shader: 'vertex' | 'fragment';
+  precision: 'lowFloat' | 'mediumFloat' | 'highFloat';
+  rangeMin: number;
+  rangeMax: number;
+  precisionBits: number;
+}
+
+function readShaderPrecision(
+  gl: WebGLRenderingContext,
+  shaderType: number,
+  precisionType: number,
+  shader: 'vertex' | 'fragment',
+  precision: 'lowFloat' | 'mediumFloat' | 'highFloat'
+): ShaderPrecisionObservation | null {
+  try {
+    const format = gl.getShaderPrecisionFormat(shaderType, precisionType);
+    if (!format) return null;
+    return {
+      shader,
+      precision,
+      rangeMin: format.rangeMin,
+      rangeMax: format.rangeMax,
+      precisionBits: format.precision,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function probeTranslatedShaderBackend(gl: WebGLRenderingContext): 'spirv' | 'other' | 'unavailable' {
+  try {
+    const ext = gl.getExtension('WEBGL_debug_shaders');
+    if (!ext) return 'unavailable';
+    const shader = gl.createShader(gl.VERTEX_SHADER);
+    if (!shader) return 'unavailable';
+    try {
+      gl.shaderSource(shader, 'attribute vec4 p; void main(){gl_Position=p;}');
+      gl.compileShader(shader);
+      const source = ext.getTranslatedShaderSource(shader) || '';
+      return /spir-v|spirv/i.test(source) ? 'spirv' : 'other';
+    } finally {
+      gl.deleteShader(shader);
+    }
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
+ * Compare a claimed ANGLE/D3D11 renderer with shader-backend properties.
+ * D3D11 does not expose reduced mediump/lowp float precision to WebGL;
+ * reduced GLES-style precision or a SPIR-V translated shader contradicts the
+ * D3D11 renderer claim. Other renderer backends are intentionally out of scope.
+ */
+export function checkWebGLShaderBackendCoherence(): DetectionResult | false {
+  const artifactId = 'webgl:shader-backend-coherence';
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = (canvas.getContext('webgl') || canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+    if (!gl) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'webgl-missing',
+        'WebGL is not available for shader backend coherence inspection'
+      );
+    }
+
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    if (!debugInfo) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'webgl-debug-info-missing',
+        'Unmasked WebGL renderer information is not available'
+      );
+    }
+
+    const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) as string | null;
+    if (!renderer) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'webgl-renderer-missing',
+        'Unmasked WebGL renderer information is empty or redacted'
+      );
+    }
+
+    if (!/direct3d11|\bd3d11\b/i.test(renderer)) return false;
+
+    const observations: ShaderPrecisionObservation[] = [];
+    const shaderTypes: Array<[number, 'vertex' | 'fragment']> = [
+      [gl.VERTEX_SHADER, 'vertex'],
+      [gl.FRAGMENT_SHADER, 'fragment'],
+    ];
+    const precisionTypes: Array<[number, 'lowFloat' | 'mediumFloat' | 'highFloat']> = [
+      [gl.LOW_FLOAT, 'lowFloat'],
+      [gl.MEDIUM_FLOAT, 'mediumFloat'],
+      [gl.HIGH_FLOAT, 'highFloat'],
+    ];
+
+    for (const [shaderType, shader] of shaderTypes) {
+      for (const [precisionType, precision] of precisionTypes) {
+        const observation = readShaderPrecision(gl, shaderType, precisionType, shader, precision);
+        if (observation) observations.push(observation);
+      }
+    }
+
+    const reduced = observations.filter(o => o.rangeMin < 100 || o.rangeMax < 100 || o.precisionBits < 23);
+    const reducedLow = reduced.filter(o => o.precision === 'lowFloat');
+    const reducedMedium = reduced.filter(o => o.precision === 'mediumFloat');
+    const translatedBackend = probeTranslatedShaderBackend(gl);
+    const precisionContradiction = reducedLow.length > 0 && reducedMedium.length > 0;
+    const spirvContradiction = translatedBackend === 'spirv';
+
+    if (precisionContradiction || spirvContradiction) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'd3d11-claim-with-non-d3d-shader-backend',
+        'WebGL renderer claims ANGLE/D3D11 while shader precision or translated shader output exposes a different backend',
+        {
+          renderer,
+          precisionContradiction,
+          spirvContradiction,
+          translatedBackend,
+          reducedPrecisionCount: reduced.length,
+          reducedPrecisions: reduced,
+        }
+      );
+      result.evidenceFamily = 'webgl-adapter-manipulation';
+      return result;
+    }
+
+    return false;
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'webgl-shader-backend-inspection-error',
+      `WebGL shader backend coherence check failed: ${(e as Error).message}`
+    );
+  }
 }
 
 /**
@@ -87,6 +307,22 @@ export async function checkWebGLWebGPUCoherence(): Promise<DetectionResult | fal
         'WebGL reports a physical GPU while WebGPU identifies a software/fallback adapter',
         { webgl: webglInfo, webgpu: gpuInfo }
       );
+    }
+
+    const webglVendorFamily = inferVendorFamily(`${webglInfo.vendor} ${webglInfo.renderer}`);
+    const webgpuVendorFamily = gpuInfo.vendor ? inferVendorFamily(gpuInfo.vendor) : null;
+    if (webglVendorFamily && webgpuVendorFamily && webglVendorFamily !== webgpuVendorFamily) {
+      const result = finding(
+        'weak',
+        'fingerprint',
+        'gpu:webgl-webgpu',
+        'main',
+        'webgl-webgpu-vendor-family-mismatch',
+        'WebGL and WebGPU adapter identities identify different GPU vendor families',
+        { webgl: webglInfo, webgpu: gpuInfo, webglVendorFamily, webgpuVendorFamily }
+      );
+      result.evidenceFamily = 'webgl-adapter-manipulation';
+      return result;
     }
 
     return false;

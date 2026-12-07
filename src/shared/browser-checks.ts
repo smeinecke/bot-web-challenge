@@ -626,19 +626,18 @@ export function checkPrepareStackTrace(): DetectionResult[] {
   return results;
 }
 
-/** Check audio fingerprint for headless indicators */
-export function checkAudioFingerprint(): Promise<Record<string, unknown> | false> {
-  return new Promise((resolve) => {
-    try {
-      const AC = window.AudioContext || ((window as unknown) as Record<string, unknown>).webkitAudioContext as typeof AudioContext | undefined;
-      const OAC = window.OfflineAudioContext || ((window as unknown) as Record<string, unknown>).webkitOfflineAudioContext as typeof OfflineAudioContext | undefined;
-
-      if (!AC || !OAC) {
-        resolve(false);
-        return;
+function renderAudioProbe(OfflineContextCtor: typeof OfflineAudioContext): Promise<Float32Array> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('timeout'));
       }
+    }, 2000);
 
-      const ctx = new OAC(1, 44100, 44100);
+    try {
+      const ctx = new OfflineContextCtor(1, 44100, 44100);
       const osc = ctx.createOscillator();
       const compressor = ctx.createDynamicsCompressor();
 
@@ -655,93 +654,233 @@ export function checkAudioFingerprint(): Promise<Record<string, unknown> | false
       compressor.connect(ctx.destination);
       osc.start(0);
 
-      ctx.startRendering();
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          resolve({ reason: 'timeout', description: 'Audio fingerprint timed out' });
-        }
-      }, 2000);
-
-      ctx.oncomplete = function(e: { renderedBuffer: AudioBuffer }) {
-        clearTimeout(timer);
+      const finish = (buffer: AudioBuffer) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         try {
-          const buffer = e.renderedBuffer.getChannelData(0);
-          let sum = 0;
-          for (let i = 4500; i < 5000; i++) {
-            sum += Math.abs(buffer[i]);
-          }
-
-          if (sum === 0 || sum < 0.001) {
-            resolve({
-              sum: sum.toFixed(6),
-              reason: 'suspiciousSum',
-              description: `Audio fingerprint sum (${sum.toFixed(6)}) indicates headless/sandboxed environment`
-            });
-          } else {
-            resolve(false);
-          }
-        } catch (_err) {
-          resolve({ reason: 'processingError', description: 'Error processing audio data' });
+          resolve(buffer.getChannelData(0));
+        } catch (err) {
+          reject(err);
         }
       };
-    } catch (e) {
-      const err = e as Error;
-      resolve({ reason: 'exception', description: `Audio fingerprint error: ${err.message}` });
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      ctx.oncomplete = function(e: { renderedBuffer: AudioBuffer }) {
+        finish(e.renderedBuffer);
+      };
+
+      const rendering = ctx.startRendering();
+      if (rendering && typeof rendering.then === 'function') {
+        rendering.then(finish, fail);
+      }
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
     }
   });
+}
+
+/** Check audio fingerprint for headless indicators */
+export async function checkAudioFingerprint(): Promise<Record<string, unknown> | false> {
+  try {
+    const AC = window.AudioContext || ((window as unknown) as Record<string, unknown>).webkitAudioContext as typeof AudioContext | undefined;
+    const OAC = window.OfflineAudioContext || ((window as unknown) as Record<string, unknown>).webkitOfflineAudioContext as typeof OfflineAudioContext | undefined;
+
+    if (!AC || !OAC) {
+      return { notSupported: true };
+    }
+
+    let first: Float32Array;
+    let second: Float32Array;
+    try {
+      first = await renderAudioProbe(OAC);
+      second = await renderAudioProbe(OAC);
+    } catch (e) {
+      const err = e as Error;
+      if (err.message === 'timeout') {
+        return { reason: 'timeout', description: 'Audio fingerprint timed out' };
+      }
+      return { reason: 'processingError', description: 'Error processing audio data' };
+    }
+
+    const comparedLength = Math.min(first.length, second.length);
+    const lengthMismatch = first.length !== second.length;
+    let differingSamples = 0;
+    let maxDelta = 0;
+    for (let i = 0; i < comparedLength; i++) {
+      const a = first[i];
+      const b = second[i];
+      const same = Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b));
+      if (!same) {
+        differingSamples++;
+        const delta = Math.abs(a - b);
+        if (!Number.isNaN(delta)) {
+          maxDelta = Math.max(maxDelta, delta);
+        }
+      }
+    }
+
+    let sum = 0;
+    for (let i = 4500; i < Math.min(5000, first.length); i++) {
+      sum += Math.abs(first[i]);
+    }
+
+    if (differingSamples > 0 || lengthMismatch) {
+      return {
+        reason: 'nonDeterministicAudio',
+        severity: 'medium',
+        category: 'fingerprint',
+        artifactId: 'audio:noise-stability',
+        evidenceFamily: 'audio-output-manipulation',
+        differingSamples,
+        comparedLength,
+        lengthMismatch,
+        firstLength: first.length,
+        secondLength: second.length,
+        maxDelta,
+        sum: sum.toFixed(6),
+        description: 'Repeated identical audio renders produced different outputs'
+      };
+    }
+
+    if (sum === 0 || sum < 0.001) {
+      return {
+        sum: sum.toFixed(6),
+        reason: 'suspiciousSum',
+        description: `Audio fingerprint sum (${sum.toFixed(6)}) indicates headless/sandboxed environment`
+      };
+    }
+
+    return false;
+  } catch (e) {
+    const err = e as Error;
+    return { reason: 'exception', description: `Audio fingerprint error: ${err.message}` };
+  }
+}
+
+function drawCanvasProbe(ctx: CanvasRenderingContext2D): void {
+  ctx.rect(0, 0, 10, 10);
+  ctx.rect(2, 2, 6, 6);
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#f60';
+  ctx.fillRect(125, 1, 62, 20);
+  ctx.fillStyle = '#069';
+  ctx.font = '11pt no-real-font-123';
+  ctx.fillText('Cwm fjordbank glyphs vext quiz, 😃', 2, 15);
+  ctx.fillStyle = 'rgba(102, 204, 0, 0.2)';
+  ctx.font = '18pt Arial';
+  ctx.fillText('Cwm fjordbank glyphs vext quiz, 😃', 4, 45);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = 'rgb(255,0,255)';
+  ctx.beginPath();
+  ctx.arc(50, 50, 50, 0, 2 * Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgb(0,255,255)';
+  ctx.beginPath();
+  ctx.arc(100, 50, 50, 0, 2 * Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgb(255,255,0)';
+  ctx.beginPath();
+  ctx.arc(75, 100, 50, 0, 2 * Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgb(255,0,255)';
+  ctx.arc(75, 75, 75, 0, 2 * Math.PI, true);
+  ctx.arc(75, 75, 25, 0, 2 * Math.PI, true);
+  ctx.fill('evenodd');
+}
+
+interface CanvasProbeResult {
+  dataUrl: string;
+  imageDataCompared: boolean;
+  imageDataMismatch: boolean;
+  imageDataDifferingBytes: number;
+  imageDataLengthMismatch: boolean;
+}
+
+function compareImageDataReads(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): Omit<CanvasProbeResult, 'dataUrl'> {
+  const result = {
+    imageDataCompared: false,
+    imageDataMismatch: false,
+    imageDataDifferingBytes: 0,
+    imageDataLengthMismatch: false,
+  };
+  if (typeof ctx.getImageData !== 'function') return result;
+
+  try {
+    ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const first = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const second = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const comparedLength = Math.min(first.length, second.length);
+    result.imageDataCompared = true;
+    result.imageDataLengthMismatch = first.length !== second.length;
+    for (let i = 0; i < comparedLength; i++) {
+      if (first[i] !== second[i]) result.imageDataDifferingBytes++;
+    }
+    result.imageDataMismatch = result.imageDataDifferingBytes > 0 || result.imageDataLengthMismatch;
+  } catch {
+    return result;
+  }
+  return result;
+}
+
+function renderCanvasProbe(): CanvasProbeResult | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = 400;
+  canvas.height = 200;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  drawCanvasProbe(ctx);
+  const imageData = compareImageDataReads(ctx, canvas);
+  return { dataUrl: canvas.toDataURL(), ...imageData };
 }
 
 /** Check canvas API availability */
 export function checkCanvasAvailability(): Record<string, unknown> | false {
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 400;
-    canvas.height = 200;
-    const ctx = canvas.getContext('2d');
+    const first = renderCanvasProbe();
+    const second = renderCanvasProbe();
 
-    if (!ctx) {
+    if (!first || !second) {
       return { reason: 'no2DContext', weak: true, description: 'Canvas 2D context unavailable' };
     }
 
-    ctx.rect(0, 0, 10, 10);
-    ctx.rect(2, 2, 6, 6);
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#f60';
-    ctx.fillRect(125, 1, 62, 20);
-    ctx.fillStyle = '#069';
-    ctx.font = '11pt no-real-font-123';
-    ctx.fillText('Cwm fjordbank glyphs vext quiz, 😃', 2, 15);
-    ctx.fillStyle = 'rgba(102, 204, 0, 0.2)';
-    ctx.font = '18pt Arial';
-    ctx.fillText('Cwm fjordbank glyphs vext quiz, 😃', 4, 45);
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.fillStyle = 'rgb(255,0,255)';
-    ctx.beginPath();
-    ctx.arc(50, 50, 50, 0, 2 * Math.PI, true);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = 'rgb(0,255,255)';
-    ctx.beginPath();
-    ctx.arc(100, 50, 50, 0, 2 * Math.PI, true);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = 'rgb(255,255,0)';
-    ctx.beginPath();
-    ctx.arc(75, 100, 50, 0, 2 * Math.PI, true);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = 'rgb(255,0,255)';
-    ctx.arc(75, 75, 75, 0, 2 * Math.PI, true);
-    ctx.arc(75, 75, 25, 0, 2 * Math.PI, true);
-    ctx.fill('evenodd');
-
-    const data = canvas.toDataURL();
-    if (!data || data.length < 100) {
+    if (first.dataUrl.length < 100 || second.dataUrl.length < 100) {
       return { reason: 'emptyOrMalformedCanvasData', weak: true, description: 'Canvas returned empty or malformed data URL' };
+    }
+
+    const dataUrlMismatch = first.dataUrl !== second.dataUrl;
+    const imageDataMismatch = first.imageDataMismatch || second.imageDataMismatch;
+    if (dataUrlMismatch || imageDataMismatch) {
+      return {
+        reason: 'nonDeterministicCanvas',
+        severity: 'medium',
+        category: 'fingerprint',
+        artifactId: 'canvas:noise-stability',
+        evidenceFamily: 'canvas-output-manipulation',
+        unstableChannel: dataUrlMismatch && imageDataMismatch ? 'toDataURL+getImageData' : dataUrlMismatch ? 'toDataURL' : 'getImageData',
+        firstLength: first.dataUrl.length,
+        secondLength: second.dataUrl.length,
+        firstHash: hashString(first.dataUrl),
+        secondHash: hashString(second.dataUrl),
+        dataUrlMismatch,
+        imageDataMismatch,
+        imageDataCompared: first.imageDataCompared || second.imageDataCompared,
+        imageDataDifferingBytes: Math.max(first.imageDataDifferingBytes, second.imageDataDifferingBytes),
+        imageDataLengthMismatch: first.imageDataLengthMismatch || second.imageDataLengthMismatch,
+        description: 'Repeated identical canvas renders produced different outputs'
+      };
     }
 
     return false;
@@ -1105,14 +1244,127 @@ export function checkNavigatorIntegrity(): Record<string, unknown> | false {
     suspicious.push('pluginsProtoGetterPatched');
   }
 
+  const spoofableNavigatorProps = [
+    'userAgent',
+    'appVersion',
+    'platform',
+    'vendor',
+    'language',
+    'languages',
+    'hardwareConcurrency',
+    'deviceMemory',
+    'maxTouchPoints',
+    'userAgentData',
+  ];
+  const ownDataProperties: string[] = [];
+  for (const prop of spoofableNavigatorProps) {
+    const own = Object.getOwnPropertyDescriptor(navigator, prop);
+    if (own && 'value' in own) {
+      ownDataProperties.push(prop);
+      suspicious.push(`${prop}OwnDataProperty`);
+    }
+  }
+
   if (suspicious.length > 0) {
+    const identityTampering = ownDataProperties.length > 0 || suspicious.some(s =>
+      s.includes('userAgent') || s.includes('language')
+    );
     return {
       suspicious,
+      ownDataProperties,
+      severity: ownDataProperties.length >= 2 ? 'strong' : 'medium',
+      reason: 'navigator-descriptor-tampering',
+      ...(identityTampering ? { evidenceFamily: 'browser-identity-spoofing' } : {}),
       description: `Navigator property tampering: ${suspicious.join(', ')}`
     };
   }
 
   return false;
+}
+
+interface EngineSurfaceProbe {
+  id: string;
+  present: boolean;
+}
+
+function engineMismatchSeverity(primaryCount: number, supportingCount: number): DetectionSeverity | null {
+  if (primaryCount >= 2) return 'strong';
+  if (primaryCount === 1) return supportingCount > 0 ? 'strong' : 'medium';
+  if (supportingCount >= 2) return 'weak';
+  return null;
+}
+
+function presentEngineProbeIds(probes: EngineSurfaceProbe[]): string[] {
+  return probes.filter(p => p.present).map(p => p.id);
+}
+
+export function checkBrowserAPISurfaceCoherence(): DetectionResult {
+  const artifactId = 'browser-api-surface:engine-mismatch';
+  try {
+    const ua = navigator.userAgent || '';
+    const nav = navigator as unknown as Record<string, unknown>;
+    const claimsChromium = /Chrome|Chromium/.test(ua);
+
+    const firefoxPrimary: EngineSurfaceProbe[] = [
+      { id: 'window.InstallTrigger', present: typeof window.InstallTrigger !== 'undefined' },
+      { id: 'navigator.oscpu', present: typeof nav.oscpu === 'string' },
+      { id: 'navigator.buildID', present: typeof nav.buildID === 'string' },
+    ];
+    const firefoxSupporting: EngineSurfaceProbe[] = [
+      { id: 'window.mozInnerScreenX', present: typeof window.mozInnerScreenX === 'number' },
+      { id: 'window.netscape', present: typeof window.netscape !== 'undefined' },
+    ];
+    const chromiumPrimary: EngineSurfaceProbe[] = [
+      { id: 'window.chrome', present: typeof window.chrome !== 'undefined' },
+      { id: 'navigator.userAgentData', present: typeof navigator.userAgentData !== 'undefined' },
+    ];
+    const chromiumSupporting: EngineSurfaceProbe[] = [
+      { id: 'performance.memory', present: 'memory' in performance },
+      { id: 'navigator.connection', present: 'connection' in navigator },
+    ];
+
+    const primary = claimsChromium ? firefoxPrimary : chromiumPrimary;
+    const supporting = claimsChromium ? firefoxSupporting : chromiumSupporting;
+    const primaryIds = presentEngineProbeIds(primary);
+    const supportingIds = presentEngineProbeIds(supporting);
+    const severity = engineMismatchSeverity(primaryIds.length, supportingIds.length);
+
+    if (severity) {
+      const contradictoryAPIs = [...primaryIds, ...supportingIds];
+      return finding(
+        severity,
+        'browser-integrity',
+        artifactId,
+        'main',
+        claimsChromium ? 'firefox-apis-in-chromium-ua' : 'chromium-apis-in-non-chromium-ua',
+        claimsChromium
+          ? 'Firefox-specific APIs are present while the User-Agent claims Chromium'
+          : 'Chromium-specific APIs are present while the User-Agent does not claim Chromium',
+        {
+          claimedEngine: claimsChromium ? 'chromium' : 'non-chromium',
+          contradictoryAPIs,
+          primaryCount: primaryIds.length,
+          supportingCount: supportingIds.length,
+        }
+      );
+    }
+
+    return pass(
+      'browser-integrity',
+      artifactId,
+      'main',
+      'api-surface-coherent',
+      'Browser API surface is consistent with the User-Agent engine claim'
+    );
+  } catch (e) {
+    return inconclusive(
+      'browser-integrity',
+      artifactId,
+      'main',
+      'inspection-error',
+      `Browser API surface inspection failed: ${(e as Error).message}`
+    );
+  }
 }
 
 /** Normalize notification permission values */
@@ -1758,6 +2010,56 @@ function buildRuntimeAPIEntries(root: Record<string, unknown>): RuntimeAPIEntry[
     });
   }
 
+  const htmlCanvas = root.HTMLCanvasElement as { prototype?: Record<string, unknown> } | undefined;
+  if (htmlCanvas?.prototype && typeof htmlCanvas.prototype.toDataURL === 'function') {
+    entries.push({
+      id: 'HTMLCanvasElement.prototype.toDataURL',
+      obj: htmlCanvas.prototype as unknown as object,
+      prop: 'toDataURL',
+      fn: () => htmlCanvas.prototype?.toDataURL,
+    });
+  }
+
+  const canvas2d = root.CanvasRenderingContext2D as { prototype?: Record<string, unknown> } | undefined;
+  if (canvas2d?.prototype && typeof canvas2d.prototype.getImageData === 'function') {
+    entries.push({
+      id: 'CanvasRenderingContext2D.prototype.getImageData',
+      obj: canvas2d.prototype as unknown as object,
+      prop: 'getImageData',
+      fn: () => canvas2d.prototype?.getImageData,
+    });
+  }
+
+  const audioBuffer = root.AudioBuffer as { prototype?: Record<string, unknown> } | undefined;
+  if (audioBuffer?.prototype && typeof audioBuffer.prototype.getChannelData === 'function') {
+    entries.push({
+      id: 'AudioBuffer.prototype.getChannelData',
+      obj: audioBuffer.prototype as unknown as object,
+      prop: 'getChannelData',
+      fn: () => audioBuffer.prototype?.getChannelData,
+    });
+  }
+
+  const dateCtor = root.Date as { prototype?: Record<string, unknown> } | undefined;
+  if (dateCtor?.prototype && typeof dateCtor.prototype.getTimezoneOffset === 'function') {
+    entries.push({
+      id: 'Date.prototype.getTimezoneOffset',
+      obj: dateCtor.prototype as unknown as object,
+      prop: 'getTimezoneOffset',
+      fn: () => dateCtor.prototype?.getTimezoneOffset,
+    });
+  }
+
+  const functionCtor = root.Function as { prototype?: Record<string, unknown> } | undefined;
+  if (functionCtor?.prototype && typeof functionCtor.prototype.bind === 'function') {
+    entries.push({
+      id: 'Function.prototype.bind',
+      obj: functionCtor.prototype as unknown as object,
+      prop: 'bind',
+      fn: () => functionCtor.prototype?.bind,
+    });
+  }
+
   const webgl = root.WebGLRenderingContext as { prototype?: Record<string, unknown> } | undefined;
   if (webgl?.prototype && typeof webgl.prototype.getParameter === 'function') {
     entries.push({
@@ -1868,6 +2170,11 @@ const HIGH_VALUE_RUNTIME_API_IDS = new Set([
   'Navigator.prototype.languages',
   'navigator.permissions.query',
   'navigator.mediaDevices.enumerateDevices',
+  'HTMLCanvasElement.prototype.toDataURL',
+  'CanvasRenderingContext2D.prototype.getImageData',
+  'AudioBuffer.prototype.getChannelData',
+  'Date.prototype.getTimezoneOffset',
+  'Function.prototype.bind',
   'WebGLRenderingContext.prototype.getParameter',
   'WebGL2RenderingContext.prototype.getParameter',
   'Navigator.prototype.userAgentData',
@@ -1876,6 +2183,41 @@ const HIGH_VALUE_RUNTIME_API_IDS = new Set([
 
 function isHighValueRuntimeAPI(id: string): boolean {
   return HIGH_VALUE_RUNTIME_API_IDS.has(id);
+}
+
+const RUNTIME_API_EVIDENCE_FAMILIES: Record<string, string> = {
+  'Navigator.prototype.language': 'browser-identity-spoofing',
+  'Navigator.prototype.languages': 'browser-identity-spoofing',
+  'Navigator.prototype.userAgentData': 'browser-identity-spoofing',
+  'navigator.permissions.query': 'permissions-manipulation',
+  'navigator.mediaDevices.enumerateDevices': 'media-devices-manipulation',
+  'HTMLCanvasElement.prototype.toDataURL': 'canvas-output-manipulation',
+  'CanvasRenderingContext2D.prototype.getImageData': 'canvas-output-manipulation',
+  'AudioBuffer.prototype.getChannelData': 'audio-output-manipulation',
+  'Date.prototype.getTimezoneOffset': 'timezone-spoofing',
+  'WebGLRenderingContext.prototype.getParameter': 'webgl-adapter-manipulation',
+  'WebGL2RenderingContext.prototype.getParameter': 'webgl-adapter-manipulation',
+  'Performance.prototype.now': 'timing-manipulation',
+};
+
+function computeRuntimeEvidenceFamily(scoredAPIs: RuntimeAPIModification[]): string | undefined {
+  const highValueAPIs = scoredAPIs.filter((m) => isHighValueRuntimeAPI(m.id));
+  const families = new Set<string>();
+  let hasUnmappedHighValueAPI = false;
+
+  for (const api of highValueAPIs) {
+    const family = RUNTIME_API_EVIDENCE_FAMILIES[api.id];
+    if (family) {
+      families.add(family);
+    } else {
+      hasUnmappedHighValueAPI = true;
+    }
+  }
+
+  if (families.size === 1 && !hasUnmappedHighValueAPI) {
+    return Array.from(families)[0];
+  }
+  return undefined;
 }
 
 function computeRuntimeAPISeverity(scoredAPIs: RuntimeAPIModification[]): 'medium' | 'strong' | 'hard' {
@@ -1969,11 +2311,13 @@ export function checkRuntimeAPIIntegrity(): Promise<Record<string, unknown> | fa
 
       const scoredAPIs = [...both, ...iframeOnly];
       const severity = computeRuntimeAPISeverity(scoredAPIs);
+      const evidenceFamily = computeRuntimeEvidenceFamily(scoredAPIs);
 
       resolve({
         artifactId: 'runtime-api:integrity',
         category: 'api-integrity',
         severity,
+        ...(evidenceFamily ? { evidenceFamily } : {}),
         reason: 'runtime-api-tampering',
         description: `${scoredAPIs.length} runtime API(s) are non-native in a pristine same-origin iframe`,
         both,

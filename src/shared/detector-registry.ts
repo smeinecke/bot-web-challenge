@@ -22,6 +22,8 @@ import * as workerChecks from './worker-checks';
 import * as interactionChecks from './interaction-checks';
 import * as crossRealm from './cross-realm';
 import * as gpuCoherence from './gpu-coherence';
+import * as outputNoiseChecks from './output-noise-checks';
+import * as platformCoherenceChecks from './platform-coherence-checks';
 import { checkTimingIntegrity } from './timing-checks';
 
 export interface DetectorRegistryEntry {
@@ -30,6 +32,8 @@ export interface DetectorRegistryEntry {
   artifactId: string;
   /** Logical category for independent-category scoring. */
   category: DetectionCategory;
+  /** Optional causal evidence family applied to results that do not set one. */
+  evidenceFamily?: string;
   /** Realm/context where the detector runs. */
   context: DetectionContext;
   /** Whether this check is critical for coverage confidence. */
@@ -93,6 +97,7 @@ function evidenceFromObject(obj: RawObjectFinding): DetectionEvidence {
     'category',
     'inconclusive',
     'confidence',
+    'evidenceFamily',
     'evidence',
     'findings',
     'artifactId',
@@ -209,17 +214,19 @@ export function defaultNormalize(value: unknown, entry: DetectorRegistryEntry): 
     const artifactId = (obj.artifactId as string | undefined) ?? entry.artifactId;
     const reason = (obj.reason as string | undefined) ?? 'detected';
 
-    return [
-      finding(
-        severity,
-        category,
-        artifactId,
-        entry.context,
-        reason,
-        obj.description ?? `${entry.id} detected`,
-        evidenceFromObject(obj)
-      ),
-    ];
+    const normalized = finding(
+      severity,
+      category,
+      artifactId,
+      entry.context,
+      reason,
+      obj.description ?? `${entry.id} detected`,
+      evidenceFromObject(obj)
+    );
+    if (typeof obj.evidenceFamily === 'string' && obj.evidenceFamily.length > 0) {
+      normalized.evidenceFamily = obj.evidenceFamily;
+    }
+    return [normalized];
   }
 
   return [
@@ -493,11 +500,17 @@ export async function runDetectors(entries: DetectorRegistryEntry[]): Promise<De
         raw = value as RawDetectorValue;
 
         const normalize = entry.normalize ?? defaultNormalize;
-        entryFindings = normalize(raw, entry).map(f => ({
-          ...f,
-          detectorId: entry.id,
-          critical: entry.critical,
-        }));
+        entryFindings = normalize(raw, entry).map(f => {
+          const result: DetectionResult = {
+            ...f,
+            detectorId: entry.id,
+            critical: entry.critical,
+          };
+          if (!result.evidenceFamily && entry.evidenceFamily) {
+            result.evidenceFamily = entry.evidenceFamily;
+          }
+          return result;
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const timedOut = message === 'detector-timeout';
@@ -679,6 +692,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     id: 'hasInconsistentClientHints',
     artifactId: 'client-hints:inconsistent',
     category: 'api-integrity',
+    evidenceFamily: 'browser-identity-spoofing',
     context: 'main',
     critical: false,
     isAsync: false,
@@ -777,6 +791,18 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     run: () => browserChecks.checkNavigatorIntegrity(),
   },
   {
+    id: 'hasBrowserAPISurfaceMismatch',
+    artifactId: 'browser-api-surface:engine-mismatch',
+    category: 'browser-integrity',
+    evidenceFamily: 'browser-identity-spoofing',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Engine-specific browser APIs contradict the User-Agent engine claim',
+    defaultSeverity: 'medium',
+    run: () => browserChecks.checkBrowserAPISurfaceCoherence(),
+  },
+  {
     id: 'isAutomatedWithCDPInWebWorker',
     artifactId: 'worker:cdp',
     category: 'cdp',
@@ -863,6 +889,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     id: 'hasPermissionsInconsistency',
     artifactId: 'permissions:notification',
     category: 'permissions',
+    evidenceFamily: 'permissions-manipulation',
     context: 'main',
     critical: false,
     isAsync: true,
@@ -944,6 +971,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     id: 'hasMediaDeviceInfoIntegrity',
     artifactId: 'media-devices:info-integrity',
     category: 'api-integrity',
+    evidenceFamily: 'media-devices-manipulation',
     context: 'main',
     critical: false,
     isAsync: true,
@@ -957,6 +985,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     id: 'hasHighEntropyClientHintsCoherence',
     artifactId: 'client-hints:high-entropy',
     category: 'api-integrity',
+    evidenceFamily: 'browser-identity-spoofing',
     context: 'main',
     critical: false,
     isAsync: true,
@@ -970,6 +999,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     id: 'hasWebGLWebGPUCoherence',
     artifactId: 'gpu:webgl-webgpu',
     category: 'fingerprint',
+    evidenceFamily: 'webgl-adapter-manipulation',
     context: 'main',
     critical: false,
     isAsync: true,
@@ -980,9 +1010,120 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     unsupportedPolicy: 'pass',
   },
   {
+    id: 'hasWebGLContextCoherence',
+    artifactId: 'gpu:webgl-context-coherence',
+    category: 'fingerprint',
+    evidenceFamily: 'webgl-adapter-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'WebGL and WebGL2 adapter information coherence',
+    defaultSeverity: 'weak',
+    run: () => gpuCoherence.checkWebGLContextCoherence(),
+    unsupportedPolicy: 'pass',
+  },
+  {
+    id: 'hasCanvasSolidFillNoise',
+    artifactId: 'canvas:solid-fill-readback-noise',
+    category: 'fingerprint',
+    evidenceFamily: 'canvas-output-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Exact solid-fill canvas/WebGL readback noise',
+    defaultSeverity: 'medium',
+    run: () => outputNoiseChecks.checkCanvasSolidFillNoise(),
+  },
+  {
+    id: 'hasAudioSilenceNoise',
+    artifactId: 'audio:silence-noise',
+    category: 'fingerprint',
+    evidenceFamily: 'audio-output-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: true,
+    timeoutMs: 3000,
+    description: 'Non-zero samples in digitally silent offline audio',
+    defaultSeverity: 'medium',
+    run: () => outputNoiseChecks.checkAudioSilenceNoise(),
+  },
+  {
+    id: 'hasGeometryReadbackNoise',
+    artifactId: 'geometry:uniform-subpixel-shift',
+    category: 'fingerprint',
+    evidenceFamily: 'geometry-output-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Uniform subpixel shifts in integer DOM geometry',
+    defaultSeverity: 'medium',
+    run: () => outputNoiseChecks.checkGeometryReadbackNoise(),
+  },
+  {
+    id: 'hasScreenMediaQueryIncoherence',
+    artifactId: 'screen:media-geometry-coherence',
+    category: 'browser-integrity',
+    evidenceFamily: 'browser-identity-spoofing',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'screen.width/height versus CSS device-width/device-height coherence',
+    defaultSeverity: 'medium',
+    run: () => platformCoherenceChecks.checkScreenMediaGeometryCoherence(),
+  },
+  {
+    id: 'hasStorageQuotaAnomaly',
+    artifactId: 'storage:quota-anomaly',
+    category: 'environment',
+    context: 'main',
+    critical: false,
+    isAsync: true,
+    timeoutMs: 3000,
+    description: 'Unusually small desktop Chromium storage quota',
+    defaultSeverity: 'weak',
+    run: () => platformCoherenceChecks.checkStorageQuotaCoherence(),
+  },
+  {
+    id: 'hasNavigationTimingIncoherence',
+    artifactId: 'network:navigation-timing-proxy-signature',
+    category: 'environment',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Navigation timing zero-DNS/connect-phase proxy signature',
+    defaultSeverity: 'weak',
+    run: () => platformCoherenceChecks.checkNavigationTimingCoherence(),
+  },
+  {
+    id: 'hasSpeechVoiceCoherenceIssue',
+    artifactId: 'speech-voices:platform-coherence',
+    category: 'browser-integrity',
+    evidenceFamily: 'browser-identity-spoofing',
+    context: 'main',
+    critical: false,
+    isAsync: true,
+    timeoutMs: 2500,
+    description: 'Desktop platform speech-voice inventory coherence',
+    defaultSeverity: 'info',
+    run: () => platformCoherenceChecks.checkSpeechVoiceCoherence(),
+  },
+  {
+    id: 'hasWebGLShaderBackendIncoherence',
+    artifactId: 'webgl:shader-backend-coherence',
+    category: 'fingerprint',
+    evidenceFamily: 'webgl-adapter-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Claimed D3D11 WebGL renderer versus shader backend coherence',
+    defaultSeverity: 'medium',
+    run: () => gpuCoherence.checkWebGLShaderBackendCoherence(),
+  },
+  {
     id: 'checkTimingIntegrity',
     artifactId: 'timing:integrity',
     category: 'timing',
+    evidenceFamily: 'timing-manipulation',
     context: 'main',
     critical: false,
     isAsync: true,
@@ -1048,6 +1189,17 @@ const INTERACTION_REGISTRY: DetectorRegistryEntry[] = [
     description: 'CDP screen coordinate leak from mouse events',
     defaultSeverity: 'medium',
     run: () => interactionChecks.analyzeCDPMouseLeak(),
+  },
+  {
+    id: 'hasCDPInputFidelityIssue',
+    artifactId: 'cdp:input-fidelity',
+    category: 'cdp',
+    context: 'interaction',
+    critical: false,
+    isAsync: false,
+    description: 'CDP input-event fidelity artifacts (pressure, key code shape, coalescing, timestamps)',
+    defaultSeverity: 'weak',
+    run: () => interactionChecks.analyzeCDPInputFidelity(),
   },
   {
     id: 'hasAdvancedBotSignals',

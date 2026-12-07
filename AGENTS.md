@@ -20,18 +20,26 @@ npm run build
 - `typecheck` runs `tsc --noEmit`.
 - `test` runs `vitest run` in jsdom.
 - `build` runs `vite build` and produces `dist/`.
+- `test:browser` runs the Playwright real-browser matrix (Chromium, Firefox,
+  WebKit). Run it after changes to browser-dependent detectors or scoring. Use
+  `test:browser:chromium` for a faster smoke pass. If browser binaries are
+  missing, run `npx playwright install chromium firefox webkit` once.
 
 ## Key Architecture
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
-- `src/shared/scoring.ts` — evidence-fusion scoring engine. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (40 static + 6 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (50 static + 7 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
 - `src/shared/behavior-features.ts` — multi-dimensional behavioral feature extraction (pointer/keyboard/form/session/cdp) and fusion for interaction scoring.
 - `src/shared/cross-realm.ts` — generalized cross-realm consistency engine (main, same-origin iframe, blob iframe, worker, shared worker) driven by `DEFAULT_PROBES`.
-- `src/shared/gpu-coherence.ts` — WebGL vs WebGPU adapter coherence.
+- `src/shared/gpu-coherence.ts` — WebGL/WebGPU and WebGL1/WebGL2 adapter coherence.
+- `src/shared/output-noise-checks.ts` — exact solid-fill Canvas/WebGL, digital-silence,
+  and integer-geometry readback probes for deterministic output noise.
+- `src/shared/platform-coherence-checks.ts` — screen/media-query, storage-quota,
+  navigation-timing, and speech-voice platform coherence heuristics.
 - `src/shared/timing-checks.ts` — timing integrity subsystem (see below).
 - `src/shared/challenge.ts` — Lab/Challenge mode planning and randomized detector subset selection.
 - `src/shared/ui-rendering.ts` — renders `ScoringResult` to DOM using the scored severity; `test-descriptions.ts` feeds the per-test help modal.
@@ -39,12 +47,142 @@ npm run build
 - `src/shared/build-info.ts` — build-time constants.
 - `src/pages/static.ts`, `src/pages/interactions.ts`, `src/pages/challenge.ts` — page entry points using the registry.
 
+## Detector Coverage
+
+The registry currently contains 50 static detectors and 7 interaction detectors.
+Check this inventory before adding techniques so existing coverage is not
+duplicated. Names below are registry detector IDs.
+
+### Static detectors
+
+- Automation/framework identity - `hasBotUserAgent`, `hasWebdriverTrue`,
+  `hasWebdriverNull`, `hasWebdriverInFrameTrue`, `isPlaywright`, `isPhantom`,
+  `isNightmare`, `isSequentum`, `isSeleniumChromeDefault`,
+  `hasAutomationGlobalsExtended`: known bot User-Agent markers;
+  `navigator.webdriver` true/null in main or iframe; Playwright, PhantomJS,
+  Nightmare, Sequentum, Selenium/ChromeDriver CDC, and extended automation
+  globals.
+- CDP propagation - `isAutomatedWithCDP`, `isAutomatedWithCDPInWebWorker`,
+  `hasBlobIframeCDPIssue`: automation/CDP globals in the main realm, workers,
+  and blob iframes.
+- Browser/environment shape - `hasInconsistentChromeObject`, `isHeadlessChrome`,
+  `hasHighHardwareConcurrency`, `hasHeadlessChromeDefaultScreenResolution`,
+  `hasMissingBrowserChrome`, `hasScreenAvailabilityAnomaly`,
+  `hasTouchInconsistency`, `hasViewportScreenCoherenceIssue`,
+  `hasScreenMediaQueryIncoherence`, `hasStorageQuotaAnomaly`,
+  `hasNavigationTimingIncoherence`, `hasSpeechVoiceCoherenceIssue`: `window.chrome`
+  shape; headless-Chrome indicators; very high core counts; default/extreme
+  screen geometry; missing browser chrome; screen availability anomalies;
+  touch/UA, viewport/screen/DPR/orientation coherence; screen/CSS media-query
+  geometry coherence; unusually small desktop Chromium quotas; narrow
+  zero-DNS/connect-gap navigation timing shapes; desktop speech-voice presence.
+- Navigator/engine integrity - `hasNavigatorIntegrityViolation`,
+  `hasBrowserAPISurfaceMismatch`, `hasPluginsMimeTypesIssue`,
+  `hasLocaleTimezoneIntlIssue`, `hasSyntheticEventTrustedInvariant`: native
+  navigator getters/descriptors and own data-property overrides;
+  Firefox/Chromium API-surface contradictions with the UA engine claim;
+  plugins/mimeTypes anomalies; locale/timezone/Intl coherence; synthetic-event
+  `isTrusted` invariants.
+- Stack and weak-signal integrity - `isAutomatedViaStackTrace`,
+  `hasSuspiciousWeakSignals`: non-native `Error.prepareStackTrace` handlers,
+  automation-looking stack-handler sources, main/iframe mismatch, missing DPR,
+  missing vendor, data-property `webdriver=false`, `webdriver=null`, and
+  `Function.prototype.toString` tampering.
+- Client hints - `hasInconsistentClientHints`,
+  `hasHighEntropyClientHintsCoherence`: low-entropy and high-entropy User-Agent
+  Client Hints coherence with the UA and with each other.
+- Runtime/API object integrity - `hasRuntimeAPIIntegrityViolation`,
+  `hasPermissionsInconsistency`, `hasMediaDeviceInfoIntegrity`: native-ness of
+  high-value runtime APIs in main vs a pristine same-origin iframe; Permissions
+  API state/result object semantics; MediaDeviceInfo prototype/object shape.
+  Runtime API inventory currently includes Worker, permissions, mediaDevices,
+  speechSynthesis, canvas `toDataURL`/`getImageData`, audio `getChannelData`,
+  timezone offset, `Function.prototype.bind`, WebGL/WebGL2 `getParameter`,
+  navigator language/languages/userAgentData getters, `performance.now`, plus
+  low-value console instrumentation.
+- Fingerprint rendering and GPU/media coherence - `isWebGLInconsistent`,
+  `hasInconsistentGPUFeatures`, `hasCanvasAvailabilityIssue`,
+  `hasAudioFingerprintIssue`, `hasCanvasSolidFillNoise`, `hasAudioSilenceNoise`,
+  `hasGeometryReadbackNoise`, `hasWebGLWebGPUCoherence`,
+  `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`: WebGL vendor/renderer inconsistencies and very low
+  GPU limits; blocked/malformed canvas output and non-deterministic canvas
+  `toDataURL`/`getImageData` reads; silent audio and non-deterministic repeated
+  offline-audio renders; deterministic solid-fill/digital-silence noise;
+  uniform subpixel geometry shifts; WebGL vs WebGPU, WebGL1 vs WebGL2, and
+  claimed-D3D11 shader-backend coherence.
+- Cross-realm consistency - `hasCrossRealmInconsistency`: compares main,
+  same-origin iframe, blob iframe, worker, and shared worker observations for
+  UA, platform, languages, hardwareConcurrency, low-entropy userAgentData,
+  deviceMemory, maxTouchPoints, vendor, screen dimensions, DPR, WebGL
+  vendor/renderer, Intl locale/timezone, webdriver/userAgent descriptors, and
+  navigator prototype tags.
+- Timing integrity - `checkTimingIntegrity`: tight-loop `performance.now`
+  inflation, non-monotonic clocks, real-delay drift, timeOrigin drift, rAF
+  timestamp/callback drift, event timestamp drift, and cross-realm timing
+  mismatches.
+
+### Interaction detectors
+
+- `insufficientObservationWindow`: whether enough interaction evidence exists
+  to analyze at all; insufficient evidence is inconclusive, not a pass.
+- `lowObservationSubmission`: low-observation scripted submissions while
+  explicitly treating ordinary autofill-like behavior as a pass.
+- `suspiciousClientSideBehavior` and `hasAdvancedBotSignals`: fused pointer,
+  keyboard, form, and session anomalies. Pointer features include straight-line
+  ratio, velocity uniformity, pauses, overshoots, event pacing, exact-center or
+  zero-coordinate clicks, and mouse-movement sufficiency. Keyboard features
+  include characters-per-second, completion speed, timing uniformity, entropy,
+  bursts, pauses, and synthetic key-event shape. Session features include
+  untrusted events, event density, regular sampling, and pointer/keyboard
+  sequence anomalies.
+- `superHumanSpeed`: typing speed and completion-time anomalies.
+- `hasCDPMouseLeak`: CDP screen-coordinate leak where mouse screen coordinates
+  equal client coordinates despite a real browser-window offset.
+- `hasCDPInputFidelityIssue`: raw CDP input-event fidelity artifacts - zero
+  mouse pointerdown pressure, trusted keydown events with key but empty DOM
+  code, very high-rate pointermove streams that never coalesce, and positive-future or
+  non-monotonic trusted input timestamps - tracked without storing key/code
+  values.
+
+### Not currently covered
+
+- Network-layer or server-side signals: IP/TLS/HTTP fingerprinting, proxy or VPN
+  detection, WebRTC address leakage, latency measurement, and infrastructure
+  reputation.
+- Font enumeration/metric fingerprinting, battery status, device-motion or
+  device-orientation sensors, detailed speech/voice inventory comparison, and
+  gamepad inventory.
+- Persistent cross-session or cross-page identity comparisons.
+
+## Evidence Families and Scoring Independence
+
+`DetectionResult.evidenceFamily` marks causally related evidence. Scoring first
+deduplicates artifacts, then builds conservative independent-evidence groups:
+artifacts in the same category are never independent, and artifacts in the same
+evidence family are correlated even across categories. Direct hard/standalone or
+strong direct-automation evidence remains decisive regardless of families;
+families only affect corroboration rules. `summary.independentCategoryCount`
+counts distinct categories, while `summary.independentEvidenceGroupCount` counts
+the groups actually used for independence.
+
+Current families include `browser-identity-spoofing`,
+`canvas-output-manipulation`, `audio-output-manipulation`,
+`webgl-adapter-manipulation`, `geometry-output-manipulation`,
+`cdp-input-synthesis`, `permissions-manipulation`,
+`media-devices-manipulation`, `timezone-spoofing`, and `timing-manipulation`.
+Runtime API findings receive a family only when their high-value modified APIs
+map to exactly one family; mixed or unmapped runtime tampering stays ungrouped.
+
 ## Testing
 
 - Tests are in `src/**/*.test.ts` and run with Vitest + jsdom.
 - Regression fixtures live in `src/shared/__fixtures__/regression-fixtures.ts`.
-- jsdom does not implement `HTMLCanvasElement.prototype.getContext` (stubbed to throw in `vitest.setup.ts`), so canvas/WebGL/GPU checks return `inconclusive` in tests.
+- jsdom does not implement `HTMLCanvasElement.prototype.getContext` (stubbed to throw in `vitest.setup.ts`), so unmocked canvas/WebGL/GPU checks return `inconclusive` or `not-applicable` in tests; canvas/WebGL tests need explicit prototype mocks or real-browser validation.
 - `cross-realm.ts` contains a jsdom-specific `patchJsdomCanvas` hack keyed on `navigator.userAgent` containing `jsdom` — production code, test-only behavior.
+- Playwright browser regression tests live in `tests/e2e/` and are configured by
+  `playwright.config.ts`. They validate clean-browser false positives and
+  injected canvas/audio/UA/WebGL tampering in real Chromium, Firefox, and WebKit.
+  CI runs the full matrix after installing and caching Playwright browsers.
 
 ## Timing Integrity
 
@@ -62,6 +200,6 @@ npm run build
 
 ## Build Constants
 
-`vite.config.ts` injects `__SCHEMA_VERSION__` (currently `3`), `__APP_NAME__`,
+`vite.config.ts` injects `__SCHEMA_VERSION__` (currently `4`), `__APP_NAME__`,
 `__APP_VERSION__` (from `npm_package_version` — `0.0.0` when run outside npm),
 `__BUILD_TIME__`, `__GIT_COMMIT__`, `__GIT_BRANCH__`.

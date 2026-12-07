@@ -69,16 +69,19 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Cross-references touch capability: mobile User-Agent without touch support, or coarse pointer media query with zero maxTouchPoints. Inconsistencies indicate UA spoofing or emulation.',
 
   hasNavigatorIntegrityViolation:
-    'Inspects property descriptors on navigator and Navigator.prototype. Flags non-native getters for webdriver, userAgent, languages, or plugins — signs of anti-detection patching.',
+    'Inspects property descriptors on navigator and Navigator.prototype. Flags non-native getters for webdriver, userAgent, languages, or plugins, plus own data properties on standard navigator attributes that should normally be prototype accessors — signs of anti-detection patching.',
+
+  hasBrowserAPISurfaceMismatch:
+    'Checks whether engine-specific browser APIs contradict the User-Agent engine claim. Firefox APIs such as InstallTrigger, oscpu, or buildID in a Chromium User-Agent, or Chromium APIs such as window.chrome and navigator.userAgentData in a non-Chromium User-Agent, indicate incomplete engine spoofing. Multiple independent contradictions are stronger evidence; missing APIs are not suspicious.',
 
   hasCanvasAvailabilityIssue:
-    'Performs a canvas fingerprinting drawing routine and checks the resulting data URL. Empty or very short data indicates a blocked, headless, or privacy-hardened canvas implementation.',
+    'Performs a canvas fingerprinting drawing routine twice and checks the resulting data URLs. Empty or very short data indicates a blocked, headless, or privacy-hardened canvas implementation. Different output across repeated identical renders or repeated getImageData reads is medium-severity evidence of canvas noise injection or output manipulation.',
 
   isAutomatedViaStackTrace:
     'Inspects Error.prepareStackTrace in the main realm and a clean same-origin iframe. Non-native handlers are classified by source: explicit automation markers (Selenium, WebDriver, Playwright, Puppeteer, CDP) are strong automation findings; DevTools or extension handlers are informational; unknown/obfuscated handlers are medium integrity findings. A mismatch between the main realm and a clean iframe is separate corroborating integrity evidence.',
 
   hasAudioFingerprintIssue:
-    'Uses an OfflineAudioContext to render a short audio buffer and sums sample magnitudes. Headless/sandboxed environments often produce a silent or near-zero sum due to missing audio subsystem.',
+    'Uses an OfflineAudioContext to render the same short audio buffer twice and sums sample magnitudes. Headless/sandboxed environments often produce a silent or near-zero sum due to missing audio subsystem. Different output across repeated identical renders is medium-severity evidence of audio noise injection or getChannelData manipulation.',
 
   isAutomatedWithCDPInWebWorker:
     'Runs inside a Web Worker to detect CDP automation markers that may be injected into worker globals by automation frameworks. Failed worker creation, timeout, or unsupported workers are reported as inconclusive, never as a pass.',
@@ -93,7 +96,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Creates a synthetic JavaScript Event and dispatches it on an isolated EventTarget. A script-created event must always have isTrusted === false. If the constructed or dispatched event reports isTrusted === true, the browser is violating a standards-level invariant.',
 
   hasRuntimeAPIIntegrityViolation:
-    'Inspects a set of core browser runtime APIs in the main realm and a pristine same-origin about:blank iframe. High-value targets include window.Worker, Navigator.prototype.language/languages, navigator.permissions.query, navigator.mediaDevices.enumerateDevices, WebGL/WebGL2 getParameter, and the Navigator.prototype.userAgentData getter. Lower-value/common-hook targets include console.log and speechSynthesis.getVoices. APIs that are only non-native in the main realm are page-local instrumentation and reported as info. Scored APIs are classified by diagnostic value and the output includes a structured scoredAPIs list. Severity follows high-value count: one high-value is medium; two high-value is strong; three or more high-value is hard. Any low-value finding (e.g., console.log only) stays medium. Missing or unsupported APIs are not suspicious.',
+    'Inspects a set of core browser runtime APIs in the main realm and a pristine same-origin about:blank iframe. High-value targets include window.Worker, Navigator.prototype.language/languages, navigator.permissions.query, navigator.mediaDevices.enumerateDevices, canvas toDataURL/getImageData, AudioBuffer.getChannelData, Date.prototype.getTimezoneOffset, Function.prototype.bind, WebGL/WebGL2 getParameter, Performance.now, and the Navigator.prototype.userAgentData getter. Lower-value/common-hook targets include console.log and speechSynthesis.getVoices. APIs that are only non-native in the main realm are page-local instrumentation and reported as info. Scored APIs are classified by diagnostic value and the output includes a structured scoredAPIs list. Severity follows high-value count: one high-value is medium; two high-value is strong; three or more high-value is hard. Any low-value finding (e.g., console.log only) stays medium. Missing or unsupported APIs are not suspicious.',
 
   hasMediaDeviceInfoIntegrity:
     'Queries navigator.mediaDevices.enumerateDevices() and checks whether returned entries structurally resemble native MediaDeviceInfo objects (prototype tag, constructor name, toJSON method, and property ownership/descriptors for deviceId, groupId, kind, label). Plain object literals are reported as medium. An empty list is not suspicious; permission-denied or unsupported mediaDevices is N/A.',
@@ -103,6 +106,9 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
 
   hasWebGLWebGPUCoherence:
     'Requests a WebGPU adapter and compares adapter.info with the unmasked WebGL vendor/renderer. Only a clear contradiction is reported (e.g. WebGL claims a physical GPU while WebGPU explicitly identifies a software/fallback adapter). Missing or redacted WebGPU information is not suspicious.',
+
+  hasWebGLContextCoherence:
+    'Compares unmasked vendor/renderer information from WebGL and WebGL2 contexts. A vendor mismatch or physical-vs-software contradiction is medium severity; a renderer-only difference is weak because backend-dependent formatting can legitimately vary. Missing or redacted information is not suspicious.',
 
   hasSuspiciousWeakSignals:
     'Collects minor anomalies: missing devicePixelRatio, empty vendor on Chrome, forced navigator.webdriver=false, and tampered Function.prototype.toString. Two or more weak signals together raise suspicion.',
@@ -136,6 +142,33 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
 
   checkTimingIntegrity:
     'Collects performance.now() tight-loop samples across execution realms and analyzes them for call-frequency inflation, monotonicity, cross-realm coherence, real-delay clock drift, timeOrigin drift, requestAnimationFrame timestamp drift, and Event.timeStamp drift. Stock browser timing produces diagnostic data only; semantic contradictions (inflated or non-monotonic clocks, cross-realm mismatches) are scored as timing integrity findings. Unsupported or missing APIs are reported as not applicable rather than a pass.',
+
+  hasCanvasSolidFillNoise:
+    'Draws a controlled solid color into Canvas 2D and WebGL, then compares every readback pixel with the exact expected value. Sparse single-bit color-channel deviations with untouched alpha are medium-severity evidence of deterministic canvas/WebGL readback noise; broader exactness violations are weak evidence. Legitimate browser implementations return the solid color exactly for this probe.',
+
+  hasAudioSilenceNoise:
+    'Renders a digitally silent OfflineAudioContext buffer. Correct output is exactly zero in every sample. Broadband non-zero output is evidence of deterministic audio noise injection even when repeated noisy renders remain byte-identical and therefore pass the older non-determinism check.',
+
+  hasGeometryReadbackNoise:
+    'Measures several independent integer-positioned fixed elements. Browser zoom and HiDPI scaling do not make these logical coordinates fractional. A uniform nonzero 1-4/64px offset shared across positions is evidence of deterministic DOM geometry readback manipulation. Two-axis agreement is medium evidence; one axis is weak because zoom/platform compositing can expose legitimate fractional values. Position-dependent ordinary subpixel layout is not flagged.',
+
+  hasScreenMediaQueryIncoherence:
+    'Compares screen.width/height with the CSS device-width/device-height media features, with a narrow tolerance for fractional zoomed values. On desktop User-Agents these surfaces are expected to describe the same logical output-device geometry; disagreement indicates independently spoofed or incompletely patched screen geometry. Mobile environments are not evaluated.',
+
+  hasStorageQuotaAnomaly:
+    'Checks navigator.storage.estimate() on desktop Chromium User-Agents. Quotas below 1 GiB are uncommon for normal disk-backed desktop profiles and can match normalized container/automation profiles. This is deliberately weak because small disks, private modes, and enterprise policies can produce the same shape.',
+
+  hasNavigationTimingIncoherence:
+    'Inspects the current PerformanceNavigationTiming entry for a narrow structural proxy signature: a fresh positive-duration connection, zero-duration DNS, and a positive gap between domainLookupEnd and connectStart. Loopback, IP literals, reused connections, collapsed entries, and zeroed timing fields are not applicable. This indicates proxy-like networking, not automation by itself.',
+
+  hasSpeechVoiceCoherenceIssue:
+    'For desktop Windows/macOS User-Agent claims, waits briefly for speechSynthesis.getVoices() and reports informational evidence when the inventory is completely empty. This catches some Linux/headless environments with a spoofed desktop platform, but speech-service customization makes it corroborating evidence only.',
+
+  hasWebGLShaderBackendIncoherence:
+    'When the unmasked WebGL renderer claims ANGLE/D3D11, validates shader precision and translated-shader backend shape. Reduced GLES-style low/medium float precision or SPIR-V debug output contradicts a D3D11 backend claim and suggests incomplete GPU identity spoofing. Non-D3D11 renderers are outside this detector scope.',
+
+  hasCDPInputFidelityIssue:
+    'Analyzes structural input-event fidelity without storing key or code values: whether trusted mouse pointerdown pressure is exactly zero while pressed, whether trusted keydown events have a key but an empty code field, whether very high-rate pointermove streams never produce multi-event getCoalescedEvents batches, and whether trusted input timestamps are positive-future or non-monotonic. The pressure/key shapes are characteristic of raw CDP-synthesized input; timestamp anomalies can expose imperfect input-clock patching, but virtual keyboards and low-rate devices make some signals weak corroboration.',
 
   insufficientObservationWindow:
     'Tracks whether enough interaction data has been collected to analyze behavior. If not, the result is inconclusive and prevents a clean human verdict.',

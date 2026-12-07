@@ -32,5 +32,17 @@ jobs:
       - name: Test
         run: npm run test
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: Browser regression tests
+        run: npm run test:browser
+
       - name: Build
         run: npm run build
