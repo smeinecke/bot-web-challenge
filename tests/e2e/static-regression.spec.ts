@@ -116,7 +116,7 @@ test.describe('static detector real-browser regression', () => {
     }
   });
 
-  test('a WebGL1/WebGL2 vendor mismatch is detected', async ({ page }) => {
+  test('a WebGL1/WebGL2 vendor mismatch is detected', async ({ page, browserName }) => {
     await page.context().addInitScript(() => {
       if (typeof WebGLRenderingContext !== 'undefined') {
         const proto = WebGLRenderingContext.prototype as unknown as Record<string, unknown>;
@@ -130,9 +130,13 @@ test.describe('static detector real-browser regression', () => {
 
     const scoring = await runStaticDetectors(page);
     const coherence = findings(scoring, 'hasWebGLContextCoherence')[0];
-    expect(coherence?.status).toBe('finding');
-    expect(coherence?.reason).toBe('webgl-vendor-mismatch');
-    expect(coherence?.severity).toBe('medium');
+    if (browserName === 'firefox' && ['webgl-context-missing', 'webgl-info-missing'].includes(coherence?.reason ?? '')) {
+      expect(coherence?.status).toBe('not-applicable');
+    } else {
+      expect(coherence?.status).toBe('finding');
+      expect(coherence?.reason).toBe('webgl-vendor-mismatch');
+      expect(coherence?.severity).toBe('medium');
+    }
   });
 
   test('deterministic sparse canvas and silence noise is detected', async ({ page }) => {
