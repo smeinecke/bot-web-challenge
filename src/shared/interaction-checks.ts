@@ -15,6 +15,7 @@ import {
   extractSessionFeatures,
   type BehavioralFeatureVector,
 } from './behavior-features';
+import { hasBraveScreenFarblingGeometry } from './privacy-browser';
 
 export interface TrackingState {
   mouseEvents: Array<Record<string, unknown>>;
@@ -906,6 +907,35 @@ export function analyzeCDPMouseLeak(): DetectionResult {
     );
   }
 
+  const suspiciousChecks = tracking.cdpLeakChecks.filter(result => (result as CDPCheckResult).suspicious === true);
+  const totalChecks = tracking.cdpLeakChecks.length;
+  const ratio = totalChecks > 0 ? suspiciousChecks.length / totalChecks : 0;
+
+  const windowScreenX = typeof window.screenX !== 'undefined' ? window.screenX : window.screenLeft || 0;
+  const windowScreenY = typeof window.screenY !== 'undefined' ? window.screenY : window.screenTop || 0;
+  const diagnosticEvidence = {
+    cdpPatternRatio: ratio.toFixed(2),
+    totalEvents: tracking.mouseEvents.filter(e => e.type === 'move').length,
+    suspiciousChecks: suspiciousChecks.length,
+    totalChecks,
+    windowPosition: { x: windowScreenX, y: windowScreenY },
+    outerInnerDelta: {
+      width: window.outerWidth - window.innerWidth,
+      height: window.outerHeight - window.innerHeight,
+    },
+  };
+
+  if (ratio > 0.8 && hasBraveScreenFarblingGeometry()) {
+    return notApplicable(
+      'cdp',
+      'cdp:mouse-leak',
+      'interaction',
+      'brave-screen-farbling',
+      'Brave screen farbling rewrites window and pointer screen geometry, so screen/client coordinate equality is not discriminative for automation',
+      diagnosticEvidence
+    );
+  }
+
   if (cdp.score === 0) {
     return pass(
       'cdp',
@@ -916,13 +946,6 @@ export function analyzeCDPMouseLeak(): DetectionResult {
     );
   }
 
-  const suspiciousChecks = tracking.cdpLeakChecks.filter(result => (result as CDPCheckResult).suspicious === true);
-  const totalChecks = tracking.cdpLeakChecks.length;
-  const ratio = totalChecks > 0 ? suspiciousChecks.length / totalChecks : 0;
-
-  const windowScreenX = typeof window.screenX !== 'undefined' ? window.screenX : window.screenLeft || 0;
-  const windowScreenY = typeof window.screenY !== 'undefined' ? window.screenY : window.screenTop || 0;
-
   const severity = cdp.score >= 0.8 ? 'medium' : 'weak';
 
   return finding(
@@ -932,12 +955,6 @@ export function analyzeCDPMouseLeak(): DetectionResult {
     'interaction',
     'cdp-screen-offset-bug',
     `${(ratio * 100).toFixed(0)}% events show CDP screen coordinate bug (screenX === clientX with window offset)`,
-    {
-      cdpPatternRatio: ratio.toFixed(2),
-      totalEvents: tracking.mouseEvents.filter(e => e.type === 'move').length,
-      suspiciousChecks: suspiciousChecks.length,
-      totalChecks,
-      windowPosition: { x: windowScreenX, y: windowScreenY },
-    }
+    diagnosticEvidence
   );
 }

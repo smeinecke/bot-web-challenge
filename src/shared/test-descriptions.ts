@@ -135,7 +135,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Calculates characters-per-second from keystroke timing. Values above 15 CPS or completing a >5-character form in under 500ms exceed realistic human typing speeds.',
 
   hasCDPMouseLeak:
-    'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control.',
+    'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control. In self-identifying Brave with active screen-farbling geometry, coordinate equality is treated as nondiscriminative because Brave intentionally rewrites window and pointer screen coordinates.',
 
   hasAdvancedBotSignals:
     'Looks for corroborated advanced interaction anomalies: synthetic (untrusted) events, clicks exactly at element center, clicks at (0,0), empty key-event codes, and unnaturally uniform keystroke intervals. Isolated low-weight behavioral noise below the anomaly threshold is not scored.',

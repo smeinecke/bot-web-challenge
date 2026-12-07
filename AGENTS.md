@@ -137,7 +137,8 @@ duplicated. Names below are registry detector IDs.
   sequence anomalies.
 - `superHumanSpeed`: typing speed and completion-time anomalies.
 - `hasCDPMouseLeak`: CDP screen-coordinate leak where mouse screen coordinates
-  equal client coordinates despite a real browser-window offset.
+  equal client coordinates despite a real browser-window offset. In Brave with
+  active screen-farbling geometry this coordinate shape is nondiscriminative.
 - `hasCDPInputFidelityIssue`: raw CDP input-event fidelity artifacts - zero
   mouse pointerdown pressure, trusted keydown events with key but empty DOM
   code, very high-rate pointermove streams that never coalesce, and positive-future or
@@ -158,9 +159,12 @@ duplicated. Names below are registry detector IDs.
 
 Stock privacy protections are not automation evidence. When Brave identifies
 itself through `navigator.brave.isBrave` or a Brave client-hints brand, unit-delta
-canvas readback noise and screen/media-geometry disagreement are treated as
-nondiscriminative because they match documented Brave farbling. This is a narrow
-false-positive control, not a general Brave allowlist: all unrelated automation,
+canvas readback noise, screen/media-geometry disagreement, and active screen-farbling
+pointer/window coordinate shapes are treated as nondiscriminative because they match
+documented Brave farbling. Coordinate evidence additionally requires the small
+0-8 window-position and outer/inner-delta geometry produced by active Brave screen
+farbling, so shields-down Chromium geometry is still evaluated normally. This is a
+narrow false-positive control, not a general Brave allowlist: all unrelated automation,
 runtime-integrity, timing, and interaction checks still run normally.
 
 ## Evidence Families and Scoring Independence

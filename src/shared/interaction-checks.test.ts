@@ -11,6 +11,7 @@ import {
   analyzeSuspiciousClientSideBehavior,
   analyzeAdvancedInteractionSignals,
   analyzeCDPInputFidelity,
+  analyzeCDPMouseLeak,
   onPointerDown,
   onPointerMove,
 } from './interaction-checks';
@@ -168,6 +169,143 @@ describe('interaction checks', () => {
 
       const result = analyzeAdvancedInteractionSignals();
       expect(result.status).toBe('finding');
+    });
+
+    it('does not reuse CDP coordinate leaks as generic interaction evidence', () => {
+      const t0 = Date.now();
+      for (let i = 0; i < 45; i++) {
+        const x = i * 3 + Math.sin(i * 1.37) * 18 + Math.sin(i * 0.31) * 12;
+        const y = 100 + Math.cos(i * 0.83) * 22 + Math.sin(i * 1.91) * 7;
+        tracking.mouseEvents.push({
+          type: 'move',
+          x,
+          y,
+          screenX: x,
+          screenY: y,
+          time: t0 + i * 16 + (i % 2),
+          screenMismatch: true,
+        });
+        tracking.cdpLeakChecks.push({ suspicious: true });
+      }
+
+      expect(analyzeAdvancedInteractionSignals()).toMatchObject({
+        status: 'passed',
+        reason: 'no-advanced-signals',
+      });
+      expect(analyzeSuspiciousClientSideBehavior()).toMatchObject({
+        status: 'passed',
+        reason: 'no-suspicious-behavior',
+      });
+    });
+  });
+
+  describe('CDP mouse leak', () => {
+    function addLeakyMouseEvents(count: number): void {
+      const t0 = Date.now();
+      for (let i = 0; i < count; i++) {
+        const x = 50 + i;
+        const y = 100 + Math.sin(i) * 10;
+        tracking.mouseEvents.push({
+          type: 'move',
+          x,
+          y,
+          screenX: x,
+          screenY: y,
+          time: t0 + i * 16,
+          screenMismatch: true,
+        });
+        tracking.cdpLeakChecks.push({ suspicious: true });
+      }
+    }
+
+    function mockWindowGeometry(values: Record<string, number>): () => void {
+      const entries = Object.entries(values);
+      const originals = entries.map(([key]) => [key, Object.getOwnPropertyDescriptor(window, key)] as const);
+      for (const [key, value] of entries) {
+        Object.defineProperty(window, key, { configurable: true, value });
+      }
+      return () => {
+        for (const [key, descriptor] of originals) {
+          if (descriptor) Object.defineProperty(window, key, descriptor);
+          else delete (window as unknown as Record<string, unknown>)[key];
+        }
+      };
+    }
+
+    it('still detects coordinate leaks when Brave farbling is not active', () => {
+      const restore = mockWindowGeometry({
+        screenX: 100,
+        screenY: 100,
+        innerWidth: 1000,
+        innerHeight: 700,
+        outerWidth: 1016,
+        outerHeight: 780,
+      });
+      try {
+        addLeakyMouseEvents(30);
+        const result = analyzeCDPMouseLeak();
+        expect(result.status).toBe('finding');
+        expect(result.reason).toBe('cdp-screen-offset-bug');
+        expect(result.severity).toBe('medium');
+      } finally {
+        restore();
+      }
+    });
+
+    function withMockBrave(fn: () => void): void {
+      const originalBrave = Object.getOwnPropertyDescriptor(navigator, 'brave');
+      Object.defineProperty(navigator, 'brave', {
+        configurable: true,
+        value: { isBrave: async () => true },
+      });
+      try {
+        fn();
+      } finally {
+        if (originalBrave) Object.defineProperty(navigator, 'brave', originalBrave);
+        else delete (navigator as unknown as { brave?: unknown }).brave;
+      }
+    }
+
+    it('treats coordinate equality as nondiscriminative with active Brave screen farbling', () => {
+      const restore = mockWindowGeometry({
+        screenX: 8,
+        screenY: 1,
+        innerWidth: 1000,
+        innerHeight: 700,
+        outerWidth: 1006,
+        outerHeight: 705,
+      });
+      try {
+        withMockBrave(() => {
+          addLeakyMouseEvents(30);
+          const result = analyzeCDPMouseLeak();
+          expect(result.status).toBe('not-applicable');
+          expect(result.reason).toBe('brave-screen-farbling');
+        });
+      } finally {
+        restore();
+      }
+    });
+
+    it('still evaluates Brave windows without active farbling geometry', () => {
+      const restore = mockWindowGeometry({
+        screenX: 100,
+        screenY: 100,
+        innerWidth: 1000,
+        innerHeight: 700,
+        outerWidth: 1016,
+        outerHeight: 780,
+      });
+      try {
+        withMockBrave(() => {
+          addLeakyMouseEvents(30);
+          const result = analyzeCDPMouseLeak();
+          expect(result.status).toBe('finding');
+          expect(result.reason).toBe('cdp-screen-offset-bug');
+        });
+      } finally {
+        restore();
+      }
     });
   });
 

@@ -1209,6 +1209,7 @@ const INTERACTION_REGISTRY: DetectorRegistryEntry[] = [
     isAsync: false,
     description: 'CDP screen coordinate leak from mouse events',
     defaultSeverity: 'medium',
+    evidenceFamily: 'cdp-input-synthesis',
     run: () => interactionChecks.analyzeCDPMouseLeak(),
   },
   {

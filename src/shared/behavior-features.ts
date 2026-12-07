@@ -7,6 +7,7 @@
  * multiple behavioral dimensions before producing a strong bot finding.
  */
 import type { TrackingState } from './interaction-checks';
+import { hasBraveScreenFarblingGeometry } from './privacy-browser';
 
 export interface DimensionScore {
   /** 0-1 anomaly score for this dimension. 0 is human-like, 1 is bot-like. */
@@ -153,16 +154,6 @@ export function extractPointerFeatures(state: TrackingState): DimensionScore {
     if (zeroRatio > 0.2) {
       flags.push('zeroCoordinateClicks');
       score += 0.15;
-    }
-  }
-
-  const suspiciousCdp = state.cdpLeakChecks.filter(r => (r as { suspicious?: boolean }).suspicious === true).length;
-  const totalCdp = state.cdpLeakChecks.length;
-  if (totalCdp > 20) {
-    const ratio = suspiciousCdp / totalCdp;
-    if (ratio > 0.8) {
-      flags.push('cdpScreenCoordinateLeak');
-      score += 0.25;
     }
   }
 
@@ -367,7 +358,7 @@ export function extractCDPFeatures(state: TrackingState): DimensionScore {
 
   const suspicious = state.cdpLeakChecks.filter(r => (r as { suspicious?: boolean }).suspicious === true).length;
   const total = state.cdpLeakChecks.length;
-  if (total > 20) {
+  if (total > 20 && !hasBraveScreenFarblingGeometry()) {
     const ratio = suspicious / total;
     if (ratio > 0.8) {
       flags.push('cdpScreenCoordinateLeak');
