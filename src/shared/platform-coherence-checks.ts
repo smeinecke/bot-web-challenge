@@ -14,6 +14,7 @@ import {
   pass,
   type DetectionResult,
 } from './detector-types';
+import { isBravePrivacyBrowser } from './privacy-browser';
 
 function isMobileUA(ua: string): boolean {
   return /Mobile|Android|iPhone|iPad|iPod/.test(ua);
@@ -80,6 +81,15 @@ export function checkScreenMediaGeometryCoherence(): DetectionResult {
     if (!mediaDeviceDimensionMatches('height', height)) issues.push('deviceHeightMismatch');
 
     if (issues.length > 0) {
+      if (isBravePrivacyBrowser()) {
+        return notApplicable(
+          'browser-integrity',
+          artifactId,
+          'main',
+          'brave-screen-farbling',
+          'Brave screen farbling can intentionally make screen dimensions differ from device media features'
+        );
+      }
       const result = finding(
         'medium',
         'browser-integrity',

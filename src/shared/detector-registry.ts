@@ -540,6 +540,23 @@ export async function runDetectors(entries: DetectorRegistryEntry[]): Promise<De
   return { rawResults, findings };
 }
 
+function automationGlobalNormalize(absentDescription: string) {
+  return (value: unknown, entry: DetectorRegistryEntry): DetectionResult[] => {
+    if (value === false || value === null || value === undefined) {
+      return [
+        pass(
+          entry.category,
+          entry.artifactId,
+          entry.context,
+          'no-finding',
+          absentDescription
+        ),
+      ];
+    }
+    return defaultNormalize(value, entry);
+  };
+}
+
 const STATIC_REGISTRY: DetectorRegistryEntry[] = [
   {
     id: 'hasBotUserAgent',
@@ -596,6 +613,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     description: 'Playwright-specific globals detected',
     defaultSeverity: 'strong',
     run: () => browserChecks.checkPlaywright(),
+    normalize: automationGlobalNormalize('No Playwright-specific globals found'),
   },
   {
     id: 'hasInconsistentChromeObject',
@@ -619,6 +637,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     description: 'PhantomJS globals detected',
     defaultSeverity: 'strong',
     run: () => browserChecks.checkPhantomJS(),
+    normalize: automationGlobalNormalize('No PhantomJS globals found'),
   },
   {
     id: 'isNightmare',
@@ -630,6 +649,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     description: 'Nightmare.js global detected',
     defaultSeverity: 'strong',
     run: () => browserChecks.checkNightmare(),
+    normalize: automationGlobalNormalize('No Nightmare.js global found'),
   },
   {
     id: 'isSequentum',
@@ -641,6 +661,7 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     description: 'Sequentum scraping platform detected',
     defaultSeverity: 'strong',
     run: () => browserChecks.checkSequentum(),
+    normalize: automationGlobalNormalize('No Sequentum scraping platform globals found'),
   },
   {
     id: 'isSeleniumChromeDefault',

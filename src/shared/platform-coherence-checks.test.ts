@@ -81,6 +81,27 @@ describe('platform coherence checks', () => {
     expect(result.severity).toBe('medium');
   });
 
+  it('treats screen/media mismatch as nondiscriminative in Brave', () => {
+    Object.defineProperty(window.screen, 'width', { value: 1920, configurable: true });
+    Object.defineProperty(window.screen, 'height', { value: 1080, configurable: true });
+    Object.defineProperty(navigator, 'brave', {
+      configurable: true,
+      value: { isBrave: async () => true },
+    });
+    window.matchMedia = ((query: string) => ({
+      matches: !query.includes('device-width') && !query.includes('device-height'),
+      media: query,
+    })) as typeof window.matchMedia;
+
+    try {
+      const result = checkScreenMediaGeometryCoherence();
+      expect(result.status).toBe('not-applicable');
+      expect(result.reason).toBe('brave-screen-farbling');
+    } finally {
+      delete (navigator as unknown as { brave?: unknown }).brave;
+    }
+  });
+
   it('flags only unusually small desktop Chromium quotas', async () => {
     const storageDescriptor = Object.getOwnPropertyDescriptor(navigator, 'storage');
     Object.defineProperty(navigator, 'userAgent', {

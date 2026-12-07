@@ -175,6 +175,38 @@ test.describe('static detector real-browser regression', () => {
     expect(audioNoise?.severity).toBe('medium');
   });
 
+  test('Brave farbling-shaped canvas and screen noise is nondiscriminative', async ({ page }) => {
+    await page.context().addInitScript(() => {
+      Object.defineProperty(navigator, 'brave', {
+        configurable: true,
+        value: { isBrave: async () => true },
+      });
+      Object.defineProperty(window.screen, 'width', { configurable: true, value: 1234 });
+      Object.defineProperty(window.screen, 'height', { configurable: true, value: 789 });
+
+      const canvasProto = CanvasRenderingContext2D.prototype as unknown as Record<string, unknown>;
+      const originalGetImageData = canvasProto.getImageData as (...args: unknown[]) => ImageData;
+      canvasProto.getImageData = function (...args: unknown[]) {
+        const image = originalGetImageData.apply(this, args);
+        for (let pixel = 0; pixel < 224 && pixel * 4 + 3 < image.data.length; pixel++) {
+          image.data[pixel * 4] += pixel % 2 === 0 ? 1 : -1;
+        }
+        return image;
+      };
+    });
+
+    const scoring = await runStaticDetectors(page);
+    const canvasNoise = findings(scoring, 'hasCanvasSolidFillNoise')
+      .find(f => f.reason === 'brave-farbling-signature');
+    expect(canvasNoise?.status).toBe('not-applicable');
+
+    const screenGeometry = findings(scoring, 'hasScreenMediaQueryIncoherence')[0];
+    expect(screenGeometry?.status).toBe('not-applicable');
+    expect(screenGeometry?.reason).toBe('brave-screen-farbling');
+    expect(scoredFindings(scoring, 'hasCanvasSolidFillNoise')).toEqual([]);
+    expect(scoredFindings(scoring, 'hasScreenMediaQueryIncoherence')).toEqual([]);
+  });
+
   test('uniform geometry noise and normalized low quota are detected', async ({ page, browserName }) => {
     await page.context().addInitScript(() => {
       const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;

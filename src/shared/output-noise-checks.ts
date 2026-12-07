@@ -14,6 +14,7 @@ import {
   pass,
   type DetectionResult,
 } from './detector-types';
+import { isBravePrivacyBrowser } from './privacy-browser';
 
 export interface SolidColorExpectation {
   r: number;
@@ -32,6 +33,7 @@ export interface SolidPixelAnalysis {
   maxColorDelta: number;
   nonUnitColorDeltas: number;
   sparseUnitNoise: boolean;
+  unitNoiseSignature: boolean;
   anyMismatch: boolean;
 }
 
@@ -100,6 +102,13 @@ export function analyzeSolidColorPixels(
     maxColorDelta,
     nonUnitColorDeltas,
     sparseUnitNoise,
+    unitNoiseSignature:
+      !lengthMismatch &&
+      mismatchingPixels > 0 &&
+      mismatchingColorChannels > 0 &&
+      alphaMismatches === 0 &&
+      nonUnitColorDeltas === 0 &&
+      maxColorDelta === 1,
     anyMismatch: mismatchingPixels > 0 || alphaMismatches > 0 || lengthMismatch,
   };
 }
@@ -152,6 +161,16 @@ function solidPixelResult(
     maxColorDelta: analysis.maxColorDelta,
     nonUnitColorDeltas: analysis.nonUnitColorDeltas,
   };
+
+  if (analysis.unitNoiseSignature && isBravePrivacyBrowser()) {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'brave-farbling-signature',
+      `${surface} unit-delta readback noise matches Brave's documented anti-fingerprinting protection and is not discriminative for automation`
+    );
+  }
 
   if (analysis.sparseUnitNoise) {
     const result = finding(

@@ -62,7 +62,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `isAutomatedWithCDP` | Detects CDP automation markers |
 | `isAutomatedViaStackTrace` | Classifies `Error.prepareStackTrace` handlers |
 | `hasCanvasAvailabilityIssue` | Validates canvas API availability and repeated-output stability |
-| `hasCanvasSolidFillNoise` | Detects deterministic sparse noise in exact solid-fill Canvas/WebGL readbacks |
+| `hasCanvasSolidFillNoise` | Detects deterministic unit-delta noise in exact solid-fill Canvas/WebGL readbacks |
 | `hasAudioFingerprintIssue` | Detects headless audio output and repeated-render instability |
 | `hasAudioSilenceNoise` | Detects non-zero samples in digitally silent offline audio |
 | `hasInconsistentClientHints` | Checks low-entropy User-Agent Client Hints consistency |
@@ -89,7 +89,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `hasSyntheticEventTrustedInvariant` | Verifies synthetic `Event.isTrusted` is always `false` |
 | `hasPluginsMimeTypesIssue` | Validates `navigator.plugins`/`navigator.mimeTypes` on desktop Chrome |
 | `hasLocaleTimezoneIntlIssue` | Checks locale, timezone, and Intl coherence |
-| `hasViewportScreenCoherenceIssue` | Checks viewport, screen, DPR, and orientation coherence |
+| `hasViewportScreenCoherenceIssue` | Checks viewport, screen, DPR, and mobile orientation coherence |
 | `hasScreenMediaQueryIncoherence` | Checks screen dimensions against CSS device-width/device-height media queries |
 | `hasGeometryReadbackNoise` | Detects uniform subpixel shifts in integer DOM geometry readbacks |
 | `hasStorageQuotaAnomaly` | Flags unusually small desktop Chromium storage quotas (weak) |
@@ -111,6 +111,8 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 > - `hasNavigationTimingIncoherence`
 >
 > These should be interpreted as supporting evidence only when combined with stronger indicators like `navigator.webdriver`, known bot user agents, or CDP markers.
+>
+> Stock privacy-browser protections are handled separately: when Brave identifies itself through supported web APIs, documented Brave canvas/screen farbling is treated as nondiscriminatory rather than automation evidence.
 
 ### Interaction Detection Tests
 

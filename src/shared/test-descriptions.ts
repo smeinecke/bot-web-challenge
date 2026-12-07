@@ -60,7 +60,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Checks if the screen resolution matches known headless Chrome defaults (e.g. 800x600) or has an implausible aspect ratio, suggesting a non-interactive environment.',
 
   hasMissingBrowserChrome:
-    'Validates outerWidth/outerHeight relative to innerWidth/innerHeight. Zero outer dimensions are a strong classic-headless signal. outer < inner is a strong browser-consistency violation. outer === inner outside fullscreen is a weak contextual observation and cannot produce a bot verdict alone.',
+    'Validates outerWidth/outerHeight relative to innerWidth/innerHeight. Zero outer dimensions are a strong classic-headless signal. outer < inner is a strong browser-consistency violation. Equal outer and inner dimensions are not scored because they occur in legitimate Firefox/Linux sessions and in Brave screen-fingerprinting protection.',
 
   hasScreenAvailabilityAnomaly:
     'On Windows desktop, checks whether screen.availWidth/Height equals screen.width/height. A missing taskbar difference suggests a remote desktop or headless session.',
@@ -120,10 +120,10 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Validates navigator.plugins and navigator.mimeTypes on desktop Chrome. Zero plugins, patched getters, or mismatched prototype tags are signs of incognito/headless/privacy modes.',
 
   hasLocaleTimezoneIntlIssue:
-    'Compares Intl.DateTimeFormat locale, timezone, navigator.language, and navigator.languages. navigator.language not being in navigator.languages, or different default locales across Intl objects, are treated as weak findings. A default Intl locale that differs from navigator.language is treated as diagnostic info because it is common on Linux and not a reliable automation invariant by itself.',
+    'Compares Intl.DateTimeFormat locale, timezone, navigator.language, and navigator.languages. navigator.language not being in navigator.languages, or different default locales across Intl objects, are treated as weak findings. A default Intl locale that merely differs from navigator.language is not scored because that combination is common on Linux and is not a reliable automation invariant.',
 
   hasViewportScreenCoherenceIssue:
-    'Checks screen orientation vs. dimensions, visual viewport scale, and inner vs. outer size ratios. Incoherent values reveal mobile emulation, RDP scaling, or headless sizing artifacts.',
+    'Checks mobile screen orientation vs. dimensions, visual viewport scale, and inner vs. outer size ratios. Visual viewport dimensions are compared with the layout viewport rather than raw innerWidth/innerHeight so ordinary desktop scrollbars are not misclassified. Incoherent values can reveal mobile emulation, RDP scaling, or headless sizing artifacts.',
 
   hasAutomationGlobalsExtended:
     'Scans window and document for an extended list of automation globals (domAutomation, __webdriver_script_fn, __selenium_unwrapped, etc.).',
@@ -144,7 +144,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Collects performance.now() tight-loop samples across execution realms and analyzes them for call-frequency inflation, monotonicity, cross-realm coherence, real-delay clock drift, timeOrigin drift, requestAnimationFrame timestamp drift, and Event.timeStamp drift. Stock browser timing produces diagnostic data only; semantic contradictions (inflated or non-monotonic clocks, cross-realm mismatches) are scored as timing integrity findings. Unsupported or missing APIs are reported as not applicable rather than a pass.',
 
   hasCanvasSolidFillNoise:
-    'Draws a controlled solid color into Canvas 2D and WebGL, then compares every readback pixel with the exact expected value. Sparse single-bit color-channel deviations with untouched alpha are medium-severity evidence of deterministic canvas/WebGL readback noise; broader exactness violations are weak evidence. Legitimate browser implementations return the solid color exactly for this probe.',
+    'Draws a controlled solid color into Canvas 2D and WebGL, then compares every readback pixel with the exact expected value. Sparse single-bit color-channel deviations with untouched alpha are medium-severity evidence of deterministic canvas/WebGL readback noise; broader exactness violations are weak evidence. Legitimate stock browser implementations return the solid color exactly. In self-identifying Brave, unit-delta readback noise is treated as nondiscriminative because it matches documented Brave anti-fingerprinting farbling.',
 
   hasAudioSilenceNoise:
     'Renders a digitally silent OfflineAudioContext buffer. Correct output is exactly zero in every sample. Broadband non-zero output is evidence of deterministic audio noise injection even when repeated noisy renders remain byte-identical and therefore pass the older non-determinism check.',
@@ -153,7 +153,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Measures several independent integer-positioned fixed elements. Browser zoom and HiDPI scaling do not make these logical coordinates fractional. A uniform nonzero 1-4/64px offset shared across positions is evidence of deterministic DOM geometry readback manipulation. Two-axis agreement is medium evidence; one axis is weak because zoom/platform compositing can expose legitimate fractional values. Position-dependent ordinary subpixel layout is not flagged.',
 
   hasScreenMediaQueryIncoherence:
-    'Compares screen.width/height with the CSS device-width/device-height media features, with a narrow tolerance for fractional zoomed values. On desktop User-Agents these surfaces are expected to describe the same logical output-device geometry; disagreement indicates independently spoofed or incompletely patched screen geometry. Mobile environments are not evaluated.',
+    'Compares screen.width/height with the CSS device-width/device-height media features, with a narrow tolerance for fractional zoomed values. On desktop User-Agents these surfaces are expected to describe the same logical output-device geometry; disagreement indicates independently spoofed or incompletely patched screen geometry. Mobile environments are not evaluated. In self-identifying Brave, disagreement is treated as nondiscriminative because Brave screen farbling can intentionally separate these surfaces.',
 
   hasStorageQuotaAnomaly:
     'Checks navigator.storage.estimate() on desktop Chromium User-Agents. Quotas below 1 GiB are uncommon for normal disk-backed desktop profiles and can match normalized container/automation profiles. This is deliberately weak because small disks, private modes, and enterprise policies can produce the same shape.',

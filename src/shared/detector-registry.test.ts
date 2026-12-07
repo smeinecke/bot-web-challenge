@@ -42,6 +42,14 @@ describe('detector registry', () => {
     expect(interactionStaticIds).toEqual(staticIds);
   });
 
+  it('passing automation-runtime checks use absence wording', async () => {
+    const phantom = getStaticDetectors().find(d => d.id === 'isPhantom');
+    expect(phantom).toBeDefined();
+    const { findings } = await runDetectors([phantom!]);
+    expect(findings[0].status).toBe('passed');
+    expect(findings[0].description).toBe('No PhantomJS globals found');
+  });
+
   it('legacy worker value comparison is subsumed by the cross-realm engine', () => {
     const staticIds = getStaticDetectors().map(d => d.id);
     expect(staticIds).not.toContain('hasInconsistentWorkerValues');

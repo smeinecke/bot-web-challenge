@@ -167,12 +167,11 @@ describe('browser checks', () => {
       Object.defineProperty(document, 'fullscreenElement', { value: fullscreen ? document.documentElement : null, configurable: true });
     };
 
-    it('outer === inner outside fullscreen is weak and cannot bot alone', () => {
+    it('outer === inner outside fullscreen is not automation evidence', () => {
       setDims(1200, 800, 1200, 800, false);
       const findings = checkMissingBrowserChrome();
-      const eq = findings.find(f => f.artifactId === 'browser-chrome:outer-eq-inner');
-      expect(eq).toBeDefined();
-      expect(eq?.severity).toBe('weak');
+      expect(findings.find(f => f.artifactId === 'browser-chrome:outer-eq-inner')).toBeUndefined();
+      expect(findings.some(f => f.status === 'finding')).toBe(false);
 
       const scoring = summarizeResults({}, findings);
       expect(scoring.summary.verdict).not.toBe('bot');

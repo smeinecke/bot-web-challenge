@@ -1127,21 +1127,6 @@ export function checkMissingBrowserChrome(): DetectionResult[] {
     return results;
   }
 
-  if (outerWidth > 0 && outerWidth === innerWidth && outerHeight === innerHeight) {
-    results.push(
-      finding(
-        'weak',
-        'environment',
-        'browser-chrome:outer-eq-inner',
-        'main',
-        'outer-eq-inner',
-        'outerWidth/Height equals innerWidth/Height outside fullscreen — weak headless/emulation context',
-        { outerWidth, outerHeight, innerWidth, innerHeight }
-      )
-    );
-    return results;
-  }
-
   results.push(
     pass('environment', 'browser-chrome', 'main', 'no-anomaly', 'Browser chrome dimensions look normal')
   );
@@ -1588,9 +1573,6 @@ export function checkLocaleTimezoneIntl(): Record<string, unknown> | false {
     const locale = dtf.locale;
 
     const navLang = (navigator.language || '').toLowerCase();
-    if (locale && !locale.toLowerCase().startsWith(navLang.split('-')[0])) {
-      issues.push('intlLocaleMismatch');
-    }
 
     const isEn = navLang.startsWith('en');
     if (!isEn && (tz === 'UTC' || tz === 'GMT' || tz === 'Etc/UTC')) {
@@ -1644,7 +1626,7 @@ export function checkViewportScreenCoherence(): Record<string, unknown> | false 
     issues.push('innerMuchLargerThanOuter');
   }
 
-  if (screen.orientation && screen.orientation.type) {
+  if (isMobileUA && screen.orientation && screen.orientation.type) {
     const isPortrait = screen.orientation.type.startsWith('portrait');
     if (isPortrait && sw > sh) {
       issues.push('portraitOrientationLandscapeDimensions');
@@ -1661,11 +1643,13 @@ export function checkViewportScreenCoherence(): Record<string, unknown> | false 
       issues.push('invalidVisualViewportScale');
     }
 
-    if (vv.scale === 1 && Math.abs(vv.width - iw) > 2) {
+    const layoutWidth = document.documentElement?.clientWidth || iw;
+    const layoutHeight = document.documentElement?.clientHeight || ih;
+    if (vv.scale === 1 && Math.abs(vv.width - layoutWidth) > 2) {
       issues.push('visualViewportWidthMismatch');
     }
 
-    if (vv.scale === 1 && Math.abs(vv.height - ih) > 2) {
+    if (vv.scale === 1 && Math.abs(vv.height - layoutHeight) > 2) {
       issues.push('visualViewportHeightMismatch');
     }
   }

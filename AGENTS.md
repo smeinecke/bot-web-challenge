@@ -154,6 +154,15 @@ duplicated. Names below are registry detector IDs.
   gamepad inventory.
 - Persistent cross-session or cross-page identity comparisons.
 
+## Privacy-Browser False-Positive Policy
+
+Stock privacy protections are not automation evidence. When Brave identifies
+itself through `navigator.brave.isBrave` or a Brave client-hints brand, unit-delta
+canvas readback noise and screen/media-geometry disagreement are treated as
+nondiscriminative because they match documented Brave farbling. This is a narrow
+false-positive control, not a general Brave allowlist: all unrelated automation,
+runtime-integrity, timing, and interaction checks still run normally.
+
 ## Evidence Families and Scoring Independence
 
 `DetectionResult.evidenceFamily` marks causally related evidence. Scoring first

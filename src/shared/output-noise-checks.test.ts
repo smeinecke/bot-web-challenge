@@ -28,6 +28,21 @@ describe('controlled output-noise analysis', () => {
     expect(result.mismatchingPixels).toBe(2);
     expect(result.maxColorDelta).toBe(1);
     expect(result.sparseUnitNoise).toBe(true);
+    expect(result.unitNoiseSignature).toBe(true);
+  });
+
+  it('recognizes broader Brave-style unit-delta noise without calling it sparse', () => {
+    const totalPixels = 4096;
+    const data = new Uint8ClampedArray(totalPixels * 4);
+    for (let p = 0; p < totalPixels; p++) {
+      data[p * 4] = 128; data[p * 4 + 1] = 64; data[p * 4 + 2] = 192; data[p * 4 + 3] = 255;
+    }
+    for (let p = 0; p < 224; p++) data[p * 4] = 129;
+    const result = analyzeSolidColorPixels(data, totalPixels);
+    expect(result.sparseUnitNoise).toBe(false);
+    expect(result.unitNoiseSignature).toBe(true);
+    expect(result.alphaMismatches).toBe(0);
+    expect(result.nonUnitColorDeltas).toBe(0);
   });
 
   it('does not classify broad or alpha differences as sparse unit noise', () => {
