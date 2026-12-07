@@ -9,6 +9,7 @@ import {
   onMouseMove,
   analyzeLowObservationSubmission,
   analyzeSuspiciousClientSideBehavior,
+  analyzeAdvancedInteractionSignals,
   analyzeCDPInputFidelity,
   onPointerDown,
   onPointerMove,
@@ -130,6 +131,43 @@ describe('interaction checks', () => {
         expect('target' in e).toBe(false);
         expect('value' in e).toBe(false);
       }
+    });
+  });
+
+  describe('advanced interaction signal corroboration', () => {
+    function addMove(x: number, y: number, time: number): void {
+      tracking.mouseEvents.push({
+        type: 'move',
+        x,
+        y,
+        screenX: x + 100,
+        screenY: y + 100,
+        time,
+        screenMismatch: false,
+      });
+    }
+
+    it('does not score isolated subthreshold pointer noise', () => {
+      const t0 = Date.now();
+      for (let i = 0; i < 45; i++) {
+        const x = i * 3 + Math.sin(i * 1.37) * 18 + Math.sin(i * 0.31) * 12;
+        const y = 100 + Math.cos(i * 0.83) * 22 + Math.sin(i * 1.91) * 7;
+        addMove(x, y, t0 + i * 16 + (i % 2));
+      }
+
+      const result = analyzeAdvancedInteractionSignals();
+      expect(result.status).toBe('passed');
+      expect(result.reason).toBe('no-advanced-signals');
+    });
+
+    it('still scores corroborated pointer anomalies', () => {
+      const t0 = Date.now();
+      for (let i = 0; i < 60; i++) {
+        addMove(i * 5, 100, t0 + i * 10);
+      }
+
+      const result = analyzeAdvancedInteractionSignals();
+      expect(result.status).toBe('finding');
     });
   });
 

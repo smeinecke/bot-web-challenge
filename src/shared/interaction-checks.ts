@@ -672,18 +672,19 @@ export function analyzeAdvancedInteractionSignals(): DetectionResult {
 
   const allFlags = [...pointer.flags, ...keyboard.flags, ...session.flags];
 
-  if (allFlags.length === 0) {
+  const corroborating = [pointer, keyboard, session].filter(d => d.score >= 0.25).length;
+  const maxScore = Math.max(pointer.score, keyboard.score, session.score);
+
+  if (corroborating === 0 || maxScore < 0.25) {
     return pass(
       'interaction',
       'advanced-bot-signals',
       'interaction',
       'no-advanced-signals',
-      'No advanced interaction bot signals'
+      'No corroborated advanced interaction bot signals'
     );
   }
 
-  const corroborating = [pointer, keyboard, session].filter(d => d.score >= 0.25).length;
-  const maxScore = Math.max(pointer.score, keyboard.score, session.score);
   const severity = severityFromCorroboration(maxScore, corroborating);
 
   return finding(

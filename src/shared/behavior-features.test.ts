@@ -103,6 +103,18 @@ describe('behavioral feature extraction', () => {
     expect(pointer.flags).not.toContain('uniformPointerVelocity');
   });
 
+  it('does not treat absence of overshoots as automation evidence', () => {
+    const t0 = Date.now();
+    for (let i = 0; i < 45; i++) {
+      const x = 20 + i * 4;
+      const y = 80 + i * 1.5 + Math.pow(i / 8, 2);
+      addMouseMove(x, y, t0 + i * 16 + (i % 2));
+    }
+
+    const pointer = extractPointerFeatures(tracking);
+    expect(pointer.flags).not.toContain('noOvershoots');
+  });
+
   it('zigzag direction reversals are not flagged as straight lines', () => {
     const t0 = Date.now();
     for (let i = 0; i < 60; i++) {

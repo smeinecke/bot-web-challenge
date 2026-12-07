@@ -67,10 +67,8 @@ export function extractPointerFeatures(state: TrackingState): DimensionScore {
 
   if (moveEvents.length >= 3) {
     const velocities: number[] = [];
-    const curvatures: number[] = [];
     const pauses: number[] = [];
     const straightSegments: number[] = [];
-    let overshoots = 0;
 
     for (let i = 1; i < moveEvents.length; i++) {
       const p0 = moveEvents[i - 1];
@@ -88,8 +86,6 @@ export function extractPointerFeatures(state: TrackingState): DimensionScore {
         const b = { x: p0.x - p2.x, y: p0.y - p2.y };
         const cross = a.x * b.y - a.y * b.x;
         const dot = a.x * b.x + a.y * b.y;
-        const angle = Math.atan2(Math.abs(cross), dot);
-        curvatures.push(angle);
 
         // Scale-invariant straightness: the sine of the turn angle between
         // consecutive steps. An absolute pixel threshold can't work because
@@ -100,13 +96,6 @@ export function extractPointerFeatures(state: TrackingState): DimensionScore {
         const lenB = Math.hypot(b.x, b.y);
         const sinAngle = lenA > 0 && lenB > 0 ? Math.abs(cross) / (lenA * lenB) : 0;
         straightSegments.push(sinAngle < 0.1 && dot > 0 ? 1 : 0);
-
-        // Simple overshoot heuristic: direction reversals
-        if ((p1.x - p0.x) * (p0.x - p2.x) < 0 || (p1.y - p0.y) * (p0.y - p2.y) < 0) {
-          if (Math.hypot(p1.x - p2.x, p1.y - p2.y) > lenB * 1.2) {
-            overshoots++;
-          }
-        }
       }
     }
 
@@ -129,11 +118,6 @@ export function extractPointerFeatures(state: TrackingState): DimensionScore {
 
     if (pauses.length === 0 && moveEvents.length > 10) {
       flags.push('noPointerPauses');
-      score += 0.15;
-    }
-
-    if (overshoots === 0 && moveEvents.length > 30) {
-      flags.push('noOvershoots');
       score += 0.15;
     }
   }

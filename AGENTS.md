@@ -129,7 +129,7 @@ duplicated. Names below are registry detector IDs.
   explicitly treating ordinary autofill-like behavior as a pass.
 - `suspiciousClientSideBehavior` and `hasAdvancedBotSignals`: fused pointer,
   keyboard, form, and session anomalies. Pointer features include straight-line
-  ratio, velocity uniformity, pauses, overshoots, event pacing, exact-center or
+  ratio, velocity uniformity, pauses, event pacing, exact-center or
   zero-coordinate clicks, and mouse-movement sufficiency. Keyboard features
   include characters-per-second, completion speed, timing uniformity, entropy,
   bursts, pauses, and synthetic key-event shape. Session features include

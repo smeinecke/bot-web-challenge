@@ -138,7 +138,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control.',
 
   hasAdvancedBotSignals:
-    'Looks for advanced interaction anomalies: synthetic (untrusted) events, clicks exactly at element center, clicks at (0,0), empty key-event codes, and unnaturally uniform keystroke intervals.',
+    'Looks for corroborated advanced interaction anomalies: synthetic (untrusted) events, clicks exactly at element center, clicks at (0,0), empty key-event codes, and unnaturally uniform keystroke intervals. Isolated low-weight behavioral noise below the anomaly threshold is not scored.',
 
   checkTimingIntegrity:
     'Collects performance.now() tight-loop samples across execution realms and analyzes them for call-frequency inflation, monotonicity, cross-realm coherence, real-delay clock drift, timeOrigin drift, requestAnimationFrame timestamp drift, and Event.timeStamp drift. Stock browser timing produces diagnostic data only; semantic contradictions (inflated or non-monotonic clocks, cross-realm mismatches) are scored as timing integrity findings. Unsupported or missing APIs are reported as not applicable rather than a pass.',
