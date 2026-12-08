@@ -336,3 +336,95 @@ export async function checkWebGLWebGPUCoherence(): Promise<DetectionResult | fal
     );
   }
 }
+
+/**
+ * Probe whether any WebGL context can be created at all.
+ *
+ * Real desktop browsers always expose some WebGL backend - hardware GL, ANGLE,
+ * or a software fallback such as SwiftShader. A browser claiming a desktop UA
+ * with no WebGL context creation at all matches the headless-server shape of
+ * Chromium builds launched without software-GL fallback flags, which real-user
+ * browsers never exhibit.
+ */
+export function checkWebGLAvailability(): DetectionResult {
+  const artifactId = 'gpu:webgl-availability';
+  try {
+    const canvas = document.createElement('canvas');
+    let webgl: unknown = null;
+    let webgl2: unknown = null;
+    let threw = false;
+    try {
+      webgl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    } catch {
+      threw = true;
+    }
+    try {
+      webgl2 = canvas.getContext('webgl2');
+    } catch {
+      threw = true;
+    }
+
+    if (webgl || webgl2) {
+      return {
+        status: 'passed',
+        severity: 'info',
+        category: 'environment',
+        artifactId,
+        context: 'main',
+        reason: 'webgl-available',
+        description: 'WebGL context creation is available',
+      };
+    }
+
+    if (threw && typeof WebGLRenderingContext === 'undefined') {
+      return inconclusive(
+        'environment',
+        artifactId,
+        'main',
+        'webgl-probe-unsupported',
+        'WebGL probing is not supported in this environment'
+      );
+    }
+
+    const ua = navigator.userAgent;
+    const isMobileUA = /Mobi|Android|iPhone|iPad/i.test(ua);
+    const constructorMissing = typeof WebGLRenderingContext === 'undefined';
+    const evidence = {
+      webgl1: webgl === null ? 'null' : 'available',
+      webgl2: webgl2 === null ? 'null' : 'available',
+      constructorMissing,
+      threw,
+      mobileUA: isMobileUA,
+    };
+
+    if (constructorMissing) {
+      return finding(
+        isMobileUA ? 'weak' : 'medium',
+        'environment',
+        artifactId,
+        'main',
+        'webgl-api-missing',
+        'WebGLRenderingContext API is entirely absent - real desktop browsers always expose WebGL',
+        evidence
+      );
+    }
+
+    return finding(
+      isMobileUA ? 'weak' : 'medium',
+      'environment',
+      artifactId,
+      'main',
+      'webgl-context-unavailable',
+      'No WebGL or WebGL2 context can be created despite a desktop-class browser identity - matches headless Chromium without software-GL fallback',
+      evidence
+    );
+  } catch (e) {
+    return inconclusive(
+      'environment',
+      artifactId,
+      'main',
+      'webgl-availability-probe-error',
+      `WebGL availability probe failed: ${(e as Error).message}`
+    );
+  }
+}

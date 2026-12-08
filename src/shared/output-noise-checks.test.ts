@@ -95,3 +95,102 @@ describe('controlled output-noise analysis', () => {
     ]).suspicious).toBe(false);
   });
 });
+
+describe('constant-DC audio analysis', () => {
+  it('accepts bit-exact constant samples', async () => {
+    const { analyzeConstantDCSamples } = await import('./output-noise-checks');
+    const samples = new Float32Array(512).fill(0.5);
+    const analysis = analyzeConstantDCSamples(samples, 0.5);
+    expect(analysis.deviatingSamples).toBe(0);
+    expect(analysis.broadbandDeviation).toBe(false);
+  });
+
+  it('detects broadband small-magnitude noise on constant DC', async () => {
+    const { analyzeConstantDCSamples } = await import('./output-noise-checks');
+    const samples = new Float32Array(512);
+    for (let i = 0; i < samples.length; i++) {
+      samples[i] = 0.5 + ((i * 2654435761) % 1000) / 1000 * 1e-5 - 5e-6;
+    }
+    const analysis = analyzeConstantDCSamples(samples, 0.5);
+    expect(analysis.deviatingSamples).toBeGreaterThan(samples.length * 0.8);
+    expect(analysis.broadbandDeviation).toBe(true);
+    // float32 storage quantization adds its own sub-1e-7 error on top of the injected noise
+    expect(analysis.maxDeviation).toBeLessThanOrEqual(6e-6);
+  });
+});
+
+describe('two-tone sharp-edge analysis', () => {
+  function makeTwoTone(width: number, height: number): Uint8ClampedArray {
+    const data = new Uint8ClampedArray(width * height * 4);
+    const half = width / 2;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const base = (y * width + x) * 4;
+        const white = x >= half;
+        data[base] = data[base + 1] = data[base + 2] = white ? 255 : 0;
+        data[base + 3] = 255;
+      }
+    }
+    return data;
+  }
+
+  it('accepts exact two-tone output', async () => {
+    const { analyzeTwoTonePixels } = await import('./output-noise-checks');
+    const data = makeTwoTone(32, 32);
+    const analysis = analyzeTwoTonePixels(data, 32, 32, [15, 16]);
+    expect(analysis.anyDeviation).toBe(false);
+    expect(analysis.edgeConcentratedUnitNoise).toBe(false);
+  });
+
+  it('detects edge-concentrated single-bit noise', async () => {
+    const { analyzeTwoTonePixels } = await import('./output-noise-checks');
+    const data = makeTwoTone(32, 32);
+    // Noise a few pixels in the edge columns by exactly +-1 in one channel.
+    for (const [x, y] of [[15, 3], [16, 10], [15, 20], [16, 27]]) {
+      const base = (y * 32 + x) * 4;
+      data[base + 1] = data[base + 1] === 0 ? 1 : 254;
+    }
+    const analysis = analyzeTwoTonePixels(data, 32, 32, [15, 16]);
+    expect(analysis.anyDeviation).toBe(true);
+    expect(analysis.interiorDeviations).toBe(0);
+    expect(analysis.edgeConcentratedUnitNoise).toBe(true);
+  });
+
+  it('does not classify interior deviations as edge-concentrated noise', async () => {
+    const { analyzeTwoTonePixels } = await import('./output-noise-checks');
+    const data = makeTwoTone(32, 32);
+    const base = (8 * 32 + 3) * 4;
+    data[base] = 1;
+    const analysis = analyzeTwoTonePixels(data, 32, 32, [15, 16]);
+    expect(analysis.anyDeviation).toBe(true);
+    expect(analysis.edgeConcentratedUnitNoise).toBe(false);
+    expect(analysis.interiorDeviations).toBe(1);
+  });
+});
+
+describe('sibling layout coherence analysis', () => {
+  it('accepts exactly width-determined positions', async () => {
+    const { analyzeSiblingLayoutCoherence } = await import('./output-noise-checks');
+    const positions = [13.31, 50.31, 87.31, 124.31, 161.31, 198.31];
+    const analysis = analyzeSiblingLayoutCoherence(positions, 37);
+    expect(analysis.suspicious).toBe(false);
+    expect(analysis.maxAbsDeviation).toBeLessThan(1e-6);
+  });
+
+  it('detects position-keyed independent noise', async () => {
+    const { analyzeSiblingLayoutCoherence } = await import('./output-noise-checks');
+    // Each position shifted independently by small subpixel amounts.
+    const positions = [13.32, 50.30, 87.33, 124.29, 161.32, 198.30];
+    const analysis = analyzeSiblingLayoutCoherence(positions, 37);
+    expect(analysis.suspicious).toBe(true);
+    expect(analysis.incoherentPairs).toBeGreaterThanOrEqual(2);
+  });
+
+  it('requires at least two incoherent pairs', async () => {
+    const { analyzeSiblingLayoutCoherence } = await import('./output-noise-checks');
+    const positions = [13.31, 50.31, 87.33, 124.33, 161.33, 198.33];
+    const analysis = analyzeSiblingLayoutCoherence(positions, 37);
+    // Only the first pair deviates; subsequent differences are exact.
+    expect(analysis.suspicious).toBe(false);
+  });
+});

@@ -570,3 +570,603 @@ export function checkGeometryReadbackNoise(): DetectionResult {
     );
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Constant-DC audio exactness
+ *
+ * The digital-silence probe covers noise applied to exact zeros. Content-aware
+ * noise redesigns preserve silence but continue to noise non-zero content, so
+ * the natural extension is a nonzero input whose correct output is equally
+ * exact: a constant DC buffer rendered through a unity path. Every output
+ * sample must be bit-identical to the input constant because the render is
+ * pure digital arithmetic with no hardware or analog variance.
+ * ------------------------------------------------------------------------ */
+
+export interface ConstantDCAnalysis {
+  sampleCount: number;
+  constantValue: number;
+  deviatingSamples: number;
+  maxDeviation: number;
+  sumDeviation: number;
+  broadbandDeviation: boolean;
+}
+
+/** Analyze samples from a render whose input is a constant nonzero DC level. */
+export function analyzeConstantDCSamples(
+  samples: ArrayLike<number>,
+  constantValue: number
+): ConstantDCAnalysis {
+  let deviatingSamples = 0;
+  let maxDeviation = 0;
+  let sumDeviation = 0;
+
+  for (let i = 0; i < samples.length; i++) {
+    const deviation = Math.abs(samples[i] - constantValue);
+    if (deviation !== 0) {
+      deviatingSamples++;
+      maxDeviation = Math.max(maxDeviation, deviation);
+      sumDeviation += deviation;
+    }
+  }
+
+  return {
+    sampleCount: samples.length,
+    constantValue,
+    deviatingSamples,
+    maxDeviation,
+    sumDeviation,
+    broadbandDeviation: samples.length > 0 && deviatingSamples / samples.length >= 0.8,
+  };
+}
+
+function renderConstantDCProbe(OfflineContextCtor: typeof OfflineAudioContext): Promise<Float32Array> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('timeout'));
+      }
+    }, 2000);
+
+    try {
+      const sampleRate = 44100;
+      const sampleCount = 512;
+      const constantValue = 0.5;
+      const ctx = new OfflineContextCtor(1, sampleCount, sampleRate);
+      const dc = ctx.createBuffer(1, sampleCount, sampleRate);
+      dc.getChannelData(0).fill(constantValue);
+      const source = ctx.createBufferSource();
+      source.buffer = dc;
+      source.connect(ctx.destination);
+      source.start(0);
+
+      const finish = (buffer: AudioBuffer) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          resolve(buffer.getChannelData(0));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      ctx.oncomplete = function (event: OfflineAudioCompletionEvent) {
+        finish(event.renderedBuffer);
+      };
+
+      const rendering = ctx.startRendering();
+      if (rendering && typeof rendering.then === 'function') {
+        rendering.then(finish, fail);
+      }
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    }
+  });
+}
+
+/**
+ * Render a constant nonzero DC signal. Correct output is bit-exact constant
+ * samples; broadband deviation is evidence of audio noise injection that
+ * preserves digital silence but noises nonzero content.
+ */
+export async function checkAudioConstantDCNoise(): Promise<DetectionResult> {
+  const artifactId = 'audio:constant-dc-noise';
+  const OAC = window.OfflineAudioContext ||
+    ((window as unknown) as Record<string, unknown>).webkitOfflineAudioContext as typeof OfflineAudioContext | undefined;
+
+  if (!OAC) {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'offline-audio-missing',
+      'OfflineAudioContext is not available for the constant-DC probe'
+    );
+  }
+
+  try {
+    const constantValue = 0.5;
+    const samples = await renderConstantDCProbe(OAC);
+    const analysis = analyzeConstantDCSamples(samples, constantValue);
+    const evidence = {
+      sampleCount: analysis.sampleCount,
+      constantValue: analysis.constantValue,
+      deviatingSamples: analysis.deviatingSamples,
+      maxDeviation: analysis.maxDeviation,
+      sumDeviation: analysis.sumDeviation,
+      broadbandDeviation: analysis.broadbandDeviation,
+    };
+
+    if (analysis.deviatingSamples > 0) {
+      const result = finding(
+        analysis.broadbandDeviation ? 'medium' : 'weak',
+        'fingerprint',
+        artifactId,
+        'main',
+        analysis.broadbandDeviation ? 'broadband-noise-on-constant-dc' : 'nonexact-constant-dc',
+        'Constant nonzero DC audio rendered deviating samples - digital rendering of a constant input is exact on stock browsers',
+        evidence
+      );
+      result.evidenceFamily = 'audio-output-manipulation';
+      return result;
+    }
+
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'constant-dc-exact',
+      'Constant nonzero DC audio renders bit-exact constant samples'
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'audio-dc-probe-error',
+      `Constant-DC audio probe failed: ${(e as Error).message}`
+    );
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Sharp-edge two-tone exactness
+ *
+ * Solid-fill probes are defeated by content-aware noise that skips uniform
+ * regions. The documented v2 behavior noises structured content but
+ * concentrates within about 1px of edges at +-1 LSB. A hard two-tone edge at
+ * integer coordinates has an exact, rasterization-independent correct output:
+ * every pixel is exactly one of the two tones. Edge-concentrated noise creates
+ * pixel values that are neither tone.
+ * ------------------------------------------------------------------------ */
+
+export interface TwoToneAnalysis {
+  totalPixels: number;
+  comparedPixels: number;
+  lengthMismatch: boolean;
+  exactTonePixels: number;
+  deviatingPixels: number;
+  alphaDeviations: number;
+  maxColorDelta: number;
+  nonUnitColorDeltas: number;
+  edgeAdjacentDeviations: number;
+  interiorDeviations: number;
+  anyDeviation: boolean;
+  edgeConcentratedUnitNoise: boolean;
+}
+
+const TONE_A = { r: 0, g: 0, b: 0, a: 255 };
+const TONE_B = { r: 255, g: 255, b: 255, a: 255 };
+
+function channelDelta(actual: number, toneA: number, toneB: number): number {
+  return Math.min(Math.abs(actual - toneA), Math.abs(actual - toneB));
+}
+
+/**
+ * Compare a two-tone readback against exact tone values. `edgeColumns` is the
+ * set of x coordinates adjacent to the tone boundary; deviations confined to
+ * those columns at exactly +-1 with untouched alpha match edge-concentrated
+ * noise injection, while any deviation at all is unnatural for an exact probe.
+ */
+export function analyzeTwoTonePixels(
+  data: ArrayLike<number>,
+  width: number,
+  height: number,
+  edgeColumns: readonly number[]
+): TwoToneAnalysis {
+  const totalPixels = width * height;
+  const comparedPixels = Math.max(0, Math.min(totalPixels, Math.floor(data.length / 4)));
+  const tones = [TONE_A, TONE_B] as const;
+
+  let exactTonePixels = 0;
+  let deviatingPixels = 0;
+  let alphaDeviations = 0;
+  let maxColorDelta = 0;
+  let nonUnitColorDeltas = 0;
+  let edgeAdjacentDeviations = 0;
+  let interiorDeviations = 0;
+
+  for (let pixel = 0; pixel < comparedPixels; pixel++) {
+    const base = pixel * 4;
+    let exact = false;
+    for (const tone of tones) {
+      if (
+        data[base] === tone.r &&
+        data[base + 1] === tone.g &&
+        data[base + 2] === tone.b &&
+        data[base + 3] === tone.a
+      ) {
+        exact = true;
+        break;
+      }
+    }
+    if (exact) {
+      exactTonePixels++;
+      continue;
+    }
+
+    deviatingPixels++;
+    const x = pixel % width;
+    if (edgeColumns.includes(x)) edgeAdjacentDeviations++;
+    else interiorDeviations++;
+
+    let pixelMaxDelta = 0;
+    let pixelNonUnit = false;
+    for (let channel = 0; channel < 3; channel++) {
+      const delta = channelDelta(data[base + channel], tones[0].r, tones[1].r);
+      pixelMaxDelta = Math.max(pixelMaxDelta, delta);
+      if (delta > 1) pixelNonUnit = true;
+    }
+    maxColorDelta = Math.max(maxColorDelta, pixelMaxDelta);
+    if (pixelNonUnit) nonUnitColorDeltas++;
+    if (data[base + 3] !== 255) alphaDeviations++;
+  }
+
+  const lengthMismatch = data.length !== totalPixels * 4;
+
+  return {
+    totalPixels,
+    comparedPixels,
+    lengthMismatch,
+    exactTonePixels,
+    deviatingPixels,
+    alphaDeviations,
+    maxColorDelta,
+    nonUnitColorDeltas,
+    edgeAdjacentDeviations,
+    interiorDeviations,
+    anyDeviation: deviatingPixels > 0 || alphaDeviations > 0 || lengthMismatch,
+    edgeConcentratedUnitNoise:
+      !lengthMismatch &&
+      deviatingPixels > 0 &&
+      interiorDeviations === 0 &&
+      alphaDeviations === 0 &&
+      nonUnitColorDeltas === 0 &&
+      maxColorDelta === 1,
+  };
+}
+
+function probeCanvas2DSharpEdge(width = 32, height = 32): { analysis: TwoToneAnalysis; edgeColumns: number[] } | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = width / 2;
+  ctx.fillStyle = 'rgb(0,0,0)';
+  ctx.fillRect(0, 0, half, height);
+  ctx.fillStyle = 'rgb(255,255,255)';
+  ctx.fillRect(half, 0, half, height);
+  const image = ctx.getImageData(0, 0, width, height);
+  // Edge-concentrated noise appears within about 1px of the boundary: the two
+  // columns straddling it.
+  return {
+    analysis: analyzeTwoTonePixels(image.data, width, height, [half - 1, half]),
+    edgeColumns: [half - 1, half],
+  };
+}
+
+function probeWebGLSharpEdge(width = 32, height = 32): { analysis: TwoToneAnalysis; edgeColumns: number[] } | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const gl = (canvas.getContext('webgl') || canvas.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+  if (!gl) return null;
+
+  // Scissored clears are exact raster operations with no rasterization,
+  // antialiasing, or shader variance: every pixel is deterministically one of
+  // the two clear colors on any conformant implementation.
+  const half = width / 2;
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(0, 0, half, height);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.scissor(half, 0, half, height);
+  gl.clearColor(1, 1, 1, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  const pixels = new Uint8Array(width * height * 4);
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  return {
+    analysis: analyzeTwoTonePixels(pixels, width, height, [half - 1, half]),
+    edgeColumns: [half - 1, half],
+  };
+}
+
+function twoToneResult(
+  analysis: TwoToneAnalysis,
+  artifactId: string,
+  surface: 'canvas-2d-sharp-edge' | 'webgl-sharp-edge'
+): DetectionResult {
+  const evidence = {
+    surface,
+    totalPixels: analysis.totalPixels,
+    comparedPixels: analysis.comparedPixels,
+    lengthMismatch: analysis.lengthMismatch,
+    deviatingPixels: analysis.deviatingPixels,
+    edgeAdjacentDeviations: analysis.edgeAdjacentDeviations,
+    interiorDeviations: analysis.interiorDeviations,
+    alphaDeviations: analysis.alphaDeviations,
+    maxColorDelta: analysis.maxColorDelta,
+    nonUnitColorDeltas: analysis.nonUnitColorDeltas,
+  };
+
+  if (analysis.anyDeviation && analysis.maxColorDelta <= 1 && analysis.alphaDeviations === 0 && isBravePrivacyBrowser()) {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'brave-farbling-signature',
+      `${surface} unit-delta readback noise matches Brave's documented anti-fingerprinting protection and is not discriminative for automation`,
+      evidence
+    );
+  }
+
+  if (analysis.edgeConcentratedUnitNoise) {
+    const result = finding(
+      'medium',
+      'fingerprint',
+      artifactId,
+      'main',
+      'edge-concentrated-unit-noise',
+      `${surface} sharp-edge readback contains edge-confined single-bit deviations - exact two-tone output is exact on stock browsers`,
+      evidence
+    );
+    result.evidenceFamily = 'canvas-output-manipulation';
+    return result;
+  }
+
+  if (analysis.anyDeviation) {
+    const result = finding(
+      'weak',
+      'fingerprint',
+      artifactId,
+      'main',
+      'two-tone-readback-deviation',
+      `${surface} sharp-edge two-tone readback deviates from the exact expected tones`,
+      evidence
+    );
+    result.evidenceFamily = 'canvas-output-manipulation';
+    return result;
+  }
+
+  return pass(
+    'fingerprint',
+    artifactId,
+    'main',
+    'sharp-edge-exact',
+    `${surface} sharp-edge two-tone readback is exactly the expected tones`
+  );
+}
+
+/** Check exact sharp-edge two-tone readbacks through Canvas 2D and WebGL. */
+export function checkSharpEdgeReadbackNoise(): DetectionResult[] {
+  const results: DetectionResult[] = [];
+
+  try {
+    const canvas2d = probeCanvas2DSharpEdge();
+    results.push(
+      canvas2d
+        ? twoToneResult(canvas2d.analysis, 'canvas:sharp-edge-readback-noise', 'canvas-2d-sharp-edge')
+        : notApplicable(
+            'fingerprint',
+            'canvas:sharp-edge-readback-noise',
+            'main',
+            'canvas-2d-missing',
+            'Canvas 2D is not available for the sharp-edge readback probe'
+          )
+    );
+  } catch (e) {
+    results.push(
+      inconclusive(
+        'fingerprint',
+        'canvas:sharp-edge-readback-noise',
+        'main',
+        'canvas-2d-sharp-edge-probe-error',
+        `Canvas 2D sharp-edge probe failed: ${(e as Error).message}`
+      )
+    );
+  }
+
+  try {
+    const webgl = probeWebGLSharpEdge();
+    results.push(
+      webgl
+        ? twoToneResult(webgl.analysis, 'webgl:sharp-edge-readback-noise', 'webgl-sharp-edge')
+        : notApplicable(
+            'fingerprint',
+            'webgl:sharp-edge-readback-noise',
+            'main',
+            'webgl-missing',
+            'WebGL is not available for the sharp-edge readPixels probe'
+          )
+    );
+  } catch (e) {
+    results.push(
+      inconclusive(
+        'fingerprint',
+        'webgl:sharp-edge-readback-noise',
+        'main',
+        'webgl-sharp-edge-probe-error',
+        `WebGL sharp-edge probe failed: ${(e as Error).message}`
+      )
+    );
+  }
+
+  return results;
+}
+
+/* --------------------------------------------------------------------------
+ * Sibling layout coherence
+ *
+ * The v1 geometry detector covered uniform per-document shifts. Position-keyed
+ * noise defeats that by giving different positions different offsets - but real
+ * layout is internally coherent: a row of integer-width siblings has relative
+ * positions fixed exactly by their widths. Independent per-position noise
+ * breaks those exact relationships.
+ * ------------------------------------------------------------------------ */
+
+export interface SiblingCoherenceAnalysis {
+  pairCount: number;
+  expectedOffset: number;
+  deviations: number[];
+  maxAbsDeviation: number;
+  incoherentPairs: number;
+  suspicious: boolean;
+}
+
+/**
+ * Analyze consecutive-sibling horizontal offsets. Every pair must differ from
+ * the exact integer width by no more than floating-point roundoff because
+ * layout computes positions coherently within one tree, independent of zoom or
+ * device pixel ratio.
+ */
+export function analyzeSiblingLayoutCoherence(
+  leftPositions: number[],
+  expectedOffset: number
+): SiblingCoherenceAnalysis {
+  const deviations: number[] = [];
+  for (let i = 1; i < leftPositions.length; i++) {
+    const actual = leftPositions[i] - leftPositions[i - 1];
+    deviations.push(Math.abs(actual - expectedOffset));
+  }
+  const maxAbsDeviation = deviations.length ? Math.max(...deviations) : 0;
+  // Layout positions in all engines are coherent within float64 arithmetic;
+  // 1e-6px is orders of magnitude below the 1/64px layout grid while being far
+  // above float roundoff.
+  const tolerance = 1e-6;
+  const incoherentPairs = deviations.filter(d => d > tolerance).length;
+
+  return {
+    pairCount: deviations.length,
+    expectedOffset,
+    deviations,
+    maxAbsDeviation,
+    incoherentPairs,
+    suspicious: deviations.length >= 2 && incoherentPairs >= 2,
+  };
+}
+
+function probeSiblingLayoutCoherence(childWidth = 37, childCount = 6): number[] | null {
+  if (!document.body) return null;
+  const container = document.createElement('div');
+  container.style.cssText =
+    'position:fixed;left:13.31px;top:17.17px;width:400px;height:12px;margin:0;padding:0;border:0;' +
+    'visibility:hidden;pointer-events:none;overflow:hidden;white-space:nowrap;font-size:0;line-height:0;';
+  document.body.appendChild(container);
+
+  try {
+    const positions: number[] = [];
+    for (let i = 0; i < childCount; i++) {
+      const child = document.createElement('div');
+      child.style.cssText = `display:inline-block;width:${childWidth}px;height:10px;margin:0;padding:0;border:0;vertical-align:top;`;
+      container.appendChild(child);
+    }
+    for (const child of Array.from(container.children)) {
+      positions.push((child as HTMLElement).getBoundingClientRect().left);
+    }
+    return positions;
+  } finally {
+    container.remove();
+  }
+}
+
+/** Detect position-keyed geometry noise through broken sibling coherence. */
+export function checkSiblingLayoutCoherence(): DetectionResult {
+  const artifactId = 'geometry:sibling-layout-incoherence';
+  if (!document.body) {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'document-body-missing',
+      'Document body is not available for the sibling layout coherence probe'
+    );
+  }
+
+  try {
+    const childWidth = 37;
+    const positions = probeSiblingLayoutCoherence(childWidth);
+    if (!positions || positions.length < 4) {
+      return inconclusive(
+        'fingerprint',
+        artifactId,
+        'main',
+        'sibling-probe-insufficient',
+        'Sibling layout probe could not measure enough child positions'
+      );
+    }
+
+    const analysis = analyzeSiblingLayoutCoherence(positions, childWidth);
+
+    if (analysis.suspicious) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'sibling-layout-incoherent',
+        'Sibling element positions deviate from exact width-determined offsets - consistent with position-keyed geometry noise',
+        {
+          childWidth,
+          positions,
+          deviations: analysis.deviations,
+          maxAbsDeviation: analysis.maxAbsDeviation,
+          incoherentPairs: analysis.incoherentPairs,
+          pairCount: analysis.pairCount,
+        }
+      );
+      result.evidenceFamily = 'geometry-output-manipulation';
+      return result;
+    }
+
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'sibling-layout-coherent',
+      'Sibling element positions are exactly width-determined'
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'sibling-layout-probe-error',
+      `Sibling layout coherence probe failed: ${(e as Error).message}`
+    );
+  }
+}

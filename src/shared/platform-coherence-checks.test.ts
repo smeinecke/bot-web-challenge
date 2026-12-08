@@ -135,3 +135,48 @@ describe('platform coherence checks', () => {
     }
   });
 });
+
+describe('popup geometry coherence analysis', () => {
+  const base = {
+    innerWidth: 1000, innerHeight: 700, outerWidth: 1016, outerHeight: 787,
+    screenWidth: 1920, screenHeight: 1080, availWidth: 1920, availHeight: 1032,
+  };
+
+  it('accepts coherent popup geometry', async () => {
+    const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
+    const popup = { ...base, innerWidth: 420, innerHeight: 233, outerWidth: 420, outerHeight: 320 };
+    const result = analyzePopupGeometryCoherence(base, popup, { width: 420, height: 320 });
+    expect(result.reasons).toEqual([]);
+  });
+
+  it('flags avail exceeding screen as impossible geometry', async () => {
+    const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
+    const popup = { ...base, availWidth: 1920, availHeight: 1053, screenWidth: 800, screenHeight: 600, innerWidth: 800, innerHeight: 600, outerWidth: 800, outerHeight: 600 };
+    const result = analyzePopupGeometryCoherence(base, popup, { width: 420, height: 320 });
+    expect(result.reasons).toContain('popup-avail-exceeds-screen');
+    expect(result.strongest).toBe('medium');
+  });
+
+  it('flags the 800x600 headless default popup shape', async () => {
+    const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
+    const popup = { ...base, innerWidth: 800, innerHeight: 457, outerWidth: 800, outerHeight: 600 };
+    const result = analyzePopupGeometryCoherence(base, popup, { width: 420, height: 320 });
+    expect(result.reasons).toContain('popup-default-headless-size');
+    expect(result.strongest).toBe('medium');
+  });
+
+  it('flags large browser-chrome deduction mismatches', async () => {
+    const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
+    const cdpMain = { ...base, innerHeight: 787, outerHeight: 787 };
+    const popup = { ...base, innerWidth: 420, innerHeight: 177, outerWidth: 420, outerHeight: 320 };
+    const result = analyzePopupGeometryCoherence(cdpMain, popup, { width: 420, height: 320 });
+    expect(result.reasons).toContain('popup-chrome-deduction-mismatch');
+  });
+
+  it('tolerates small deduction differences like bookmark-bar variance', async () => {
+    const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
+    const popup = { ...base, innerWidth: 420, innerHeight: 261, outerWidth: 420, outerHeight: 320 };
+    const result = analyzePopupGeometryCoherence(base, popup, { width: 420, height: 320 });
+    expect(result.reasons).toEqual([]);
+  });
+});

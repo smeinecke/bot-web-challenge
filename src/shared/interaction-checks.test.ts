@@ -369,3 +369,79 @@ describe('interaction checks', () => {
     });
   });
 });
+
+describe('coalesced fabrication analysis', () => {
+  function fabricatedSample(count: number, x0: number, y0: number, x1: number, y1: number, ts: number) {
+    const vx = x1 - x0;
+    const vy = y1 - y0;
+    const subs = [];
+    for (let i = 1; i < count; i++) {
+      const frac = i / count;
+      subs.push({
+        rx: -(vx * (1 - frac)) + (Math.sin(i * 7) * 0.1),
+        ry: -(vy * (1 - frac)) + (Math.cos(i * 5) * 0.1),
+        dt: -(16 * (1 - frac)),
+      });
+    }
+    subs.push({ rx: 0, ry: 0, dt: 0 });
+    return { count, vx, vy, subs };
+  }
+
+  it('flags uniformly fabricated batch streams', async () => {
+    const { analyzeCoalescedBatchShapes } = await import('./interaction-checks');
+    const samples = [];
+    for (let i = 0; i < 12; i++) {
+      samples.push(fabricatedSample(3 + (i % 3), i * 40, 100, i * 40 + 40, 104, i * 16));
+    }
+    const analysis = analyzeCoalescedBatchShapes(samples);
+    expect(analysis.evaluableSamples).toBeGreaterThanOrEqual(8);
+    expect(analysis.signatures).toContain('uniformBatchSizes3to5');
+    expect(analysis.signatures).toContain('lerpCollinearSubEvents');
+    expect(analysis.signatures).toContain('frameWindowTimestamps');
+  });
+
+  it('does not flag streams with natural path curvature', async () => {
+    const { analyzeCoalescedBatchShapes } = await import('./interaction-checks');
+    const samples = [];
+    for (let i = 0; i < 12; i++) {
+      const count = 2 + (i % 4);
+      const vx = 40;
+      const vy = 4;
+      const subs = [];
+      for (let j = 1; j < count; j++) {
+        subs.push({
+          rx: -(vx * (1 - j / count)) + Math.sin(i * 3 + j) * 3,
+          ry: -(vy * (1 - j / count)) + Math.cos(i * 2 + j) * 3,
+          dt: -(16 * (1 - j / count)) - Math.sin(i + j) * 2,
+        });
+      }
+      subs.push({ rx: 0, ry: 0, dt: 0 });
+      samples.push({ count, vx, vy, subs });
+    }
+    const analysis = analyzeCoalescedBatchShapes(samples);
+    expect(analysis.signatures).not.toContain('lerpCollinearSubEvents');
+  });
+
+  it('does not flag when batch sizes vary naturally', async () => {
+    const { analyzeCoalescedBatchShapes } = await import('./interaction-checks');
+    const samples = [];
+    for (let i = 0; i < 12; i++) {
+      // Sizes 2, 6, 7, 8 - outside the fabricated 3-5 band for most.
+      const count = [2, 6, 7, 8][i % 4];
+      const vx = 40;
+      const vy = 4;
+      const subs = [];
+      for (let j = 1; j < count; j++) {
+        subs.push({
+          rx: -(vx * (1 - j / count)) + Math.sin(j) * 0.1,
+          ry: -(vy * (1 - j / count)) + Math.cos(j) * 0.1,
+          dt: -(16 * (1 - j / count)),
+        });
+      }
+      subs.push({ rx: 0, ry: 0, dt: 0 });
+      samples.push({ count, vx, vy, subs });
+    }
+    const analysis = analyzeCoalescedBatchShapes(samples);
+    expect(analysis.signatures).not.toContain('uniformBatchSizes3to5');
+  });
+});

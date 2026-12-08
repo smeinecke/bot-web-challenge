@@ -44,6 +44,13 @@ export interface TrackingState {
   coalescedMouseMovesSingle: number;
   coalescedMouseMovesMultiple: number;
   coalescedMouseMovesUnsupported: number;
+  coalescedMoveSamples: Array<{
+    count: number;
+    vx: number;
+    vy: number;
+    subs: Array<{ rx: number; ry: number; dt: number }>;
+  }>;
+  lastPointerMoveClientPos: { x: number; y: number } | null;
   trustedInputTimestampCount: number;
   futureTrustedInputTimestamps: number;
   maxFutureInputTimestampMs: number;
@@ -97,6 +104,8 @@ export function createTrackingState(): TrackingState {
     coalescedMouseMovesSingle: 0,
     coalescedMouseMovesMultiple: 0,
     coalescedMouseMovesUnsupported: 0,
+    coalescedMoveSamples: [],
+    lastPointerMoveClientPos: null,
     trustedInputTimestampCount: 0,
     futureTrustedInputTimestamps: 0,
     maxFutureInputTimestampMs: 0,
@@ -161,9 +170,11 @@ export function onPointerMove(e: PointerEvent): void {
   }
 
   let coalescedCount = -1;
+  let coalescedEvents: PointerEvent[] = [];
   if (typeof e.getCoalescedEvents === 'function') {
     try {
-      coalescedCount = e.getCoalescedEvents().length;
+      coalescedEvents = e.getCoalescedEvents();
+      coalescedCount = coalescedEvents.length;
     } catch {
       coalescedCount = -1;
     }
@@ -173,9 +184,30 @@ export function onPointerMove(e: PointerEvent): void {
     tracking.coalescedMouseMovesObserved++;
     if (coalescedCount === 1) tracking.coalescedMouseMovesSingle++;
     if (coalescedCount > 1) tracking.coalescedMouseMovesMultiple++;
+
+    // Structural capture for fabrication analysis: sub-event positions are
+    // stored relative to the main event, never as absolute coordinates.
+    if (
+      coalescedCount >= 2 &&
+      tracking.coalescedMoveSamples.length < 80 &&
+      tracking.lastPointerMoveClientPos
+    ) {
+      const prev = tracking.lastPointerMoveClientPos;
+      tracking.coalescedMoveSamples.push({
+        count: coalescedCount,
+        vx: e.clientX - prev.x,
+        vy: e.clientY - prev.y,
+        subs: coalescedEvents.slice(0, 8).map(sub => ({
+          rx: sub.clientX - e.clientX,
+          ry: sub.clientY - e.clientY,
+          dt: sub.timeStamp - e.timeStamp,
+        })),
+      });
+    }
   } else {
     tracking.coalescedMouseMovesUnsupported++;
   }
+  tracking.lastPointerMoveClientPos = { x: e.clientX, y: e.clientY };
 }
 
 export function onPointerDown(e: PointerEvent): void {
@@ -956,5 +988,143 @@ export function analyzeCDPMouseLeak(): DetectionResult {
     'cdp-screen-offset-bug',
     `${(ratio * 100).toFixed(0)}% events show CDP screen coordinate bug (screenX === clientX with window offset)`,
     diagnosticEvidence
+  );
+}
+
+export interface CoalescedFabricationAnalysis {
+  sampleCount: number;
+  evaluableSamples: number;
+  uniformSizeRatio: number;
+  collinearRatio: number;
+  frameWindowRatio: number;
+  signatures: string[];
+}
+
+/**
+ * Analyze captured coalesced-event batch shapes for fabrication signatures.
+ *
+ * Documented fabrication (reference binary layer 3): batch sizes are always
+ * 3-5, sub-event positions are exact uniform-fraction interpolations along the
+ * previous-to-current movement vector with at most +-0.15px perpendicular
+ * jitter, and sub-event timestamps spread evenly across the prior 16ms frame
+ * window. Real hardware input has polling-rate timing quantization, natural
+ * path curvature, and speed variance within frames, so all three properties
+ * holding uniformly across many moves is not a human shape.
+ */
+export function analyzeCoalescedBatchShapes(
+  samples: TrackingState['coalescedMoveSamples']
+): CoalescedFabricationAnalysis {
+  let evaluable = 0;
+  let uniformSize = 0;
+  let collinear = 0;
+  let frameWindow = 0;
+
+  for (const sample of samples) {
+    const vectorLength = Math.hypot(sample.vx, sample.vy);
+    if (vectorLength < 10 || sample.subs.length < 2) continue;
+    evaluable++;
+
+    if (sample.count >= 3 && sample.count <= 5) uniformSize++;
+
+    // Collinearity and uniform-fraction progression: project each sub-event
+    // onto the movement vector. rx/ry are relative to the main event, so the
+    // projection fraction 0 means coincident with the main event and negative
+    // values walk backwards toward the previous position.
+    let collinearSubs = 0;
+    let measuredSubs = 0;
+    const fractions: number[] = [];
+    for (const sub of sample.subs) {
+      // Skip the final sub-event, which coincides with the main event in both
+      // real and fabricated streams.
+      if (Math.abs(sub.rx) < 1e-9 && Math.abs(sub.ry) < 1e-9) continue;
+      measuredSubs++;
+      const along = (sub.rx * sample.vx + sub.ry * sample.vy) / (vectorLength * vectorLength);
+      const perp = Math.abs(sub.rx * sample.vy - sub.ry * sample.vx) / vectorLength;
+      fractions.push(along);
+      // Fabricated jitter is bounded at +-0.15px; allow a small margin.
+      if (perp <= 0.25) collinearSubs++;
+    }
+    if (measuredSubs > 0 && collinearSubs / measuredSubs >= 0.8) collinear++;
+
+    // Frame-window confinement: all sub-event timestamps within the prior
+    // ~16.7ms, monotonically ascending toward the main event.
+    const dts = sample.subs.map(s => s.dt).filter(dt => dt < -0.01);
+    if (dts.length > 0) {
+      const inWindow = dts.every(dt => dt >= -16.9 && dt < 0);
+      const ascending = dts.every((dt, i) => i === 0 || dt >= dts[i - 1] - 0.01);
+      if (inWindow && ascending) frameWindow++;
+    }
+  }
+
+  const ratio = (n: number) => (evaluable > 0 ? n / evaluable : 0);
+  const signatures: string[] = [];
+  if (evaluable >= 8) {
+    if (ratio(uniformSize) >= 0.9) signatures.push('uniformBatchSizes3to5');
+    if (ratio(collinear) >= 0.85) signatures.push('lerpCollinearSubEvents');
+    if (ratio(frameWindow) >= 0.9) signatures.push('frameWindowTimestamps');
+  }
+
+  return {
+    sampleCount: samples.length,
+    evaluableSamples: evaluable,
+    uniformSizeRatio: ratio(uniformSize),
+    collinearRatio: ratio(collinear),
+    frameWindowRatio: ratio(frameWindow),
+    signatures,
+  };
+}
+
+/**
+ * Detect fabricated coalesced-event batches. All three documented fabrication
+ * signatures must corroborate before scoring; any subset passes quietly since
+ * each property individually can occur in natural high-rate input.
+ */
+export function analyzeCoalescedFabrication(): DetectionResult {
+  const artifactId = 'cdp:coalesced-fabrication';
+  const analysis = analyzeCoalescedBatchShapes(tracking.coalescedMoveSamples);
+
+  if (analysis.evaluableSamples < 8) {
+    return notApplicable(
+      'cdp',
+      artifactId,
+      'interaction',
+      'insufficient-coalesced-batches',
+      'Not enough multi-event coalesced pointer batches for fabrication analysis'
+    );
+  }
+
+  if (analysis.signatures.length === 3) {
+    const result = finding(
+      'weak',
+      'cdp',
+      artifactId,
+      'interaction',
+      'fabricated-coalesced-batches',
+      'Coalesced pointer batches match fabricated interpolation signatures: uniform 3-5 sizes, vector-lerp positions, and frame-window timestamps across the stream',
+      {
+        evaluableSamples: analysis.evaluableSamples,
+        uniformSizeRatio: Math.round(analysis.uniformSizeRatio * 100) / 100,
+        collinearRatio: Math.round(analysis.collinearRatio * 100) / 100,
+        frameWindowRatio: Math.round(analysis.frameWindowRatio * 100) / 100,
+        signatures: analysis.signatures,
+      }
+    );
+    result.evidenceFamily = 'cdp-input-synthesis';
+    return result;
+  }
+
+  return pass(
+    'cdp',
+    artifactId,
+    'interaction',
+    'coalesced-batches-natural',
+    'Coalesced pointer batches do not uniformly match fabrication signatures',
+    {
+      evaluableSamples: analysis.evaluableSamples,
+      uniformSizeRatio: Math.round(analysis.uniformSizeRatio * 100) / 100,
+      collinearRatio: Math.round(analysis.collinearRatio * 100) / 100,
+      frameWindowRatio: Math.round(analysis.frameWindowRatio * 100) / 100,
+      signatures: analysis.signatures,
+    }
   );
 }

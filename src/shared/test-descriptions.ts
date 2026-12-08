@@ -137,6 +137,24 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasCDPMouseLeak:
     'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control. In self-identifying Brave with active screen-farbling geometry, coordinate equality is treated as nondiscriminative because Brave intentionally rewrites window and pointer screen coordinates.',
 
+  hasWebGLAvailabilityIssue:
+    'Probes whether any WebGL or WebGL2 context can be created at all. Real desktop browsers always expose some WebGL backend - hardware GL, ANGLE, or a software fallback such as SwiftShader. Complete absence on a desktop-class browser identity matches headless Chromium launched without software-GL fallback flags and is reported as medium (weak on mobile UAs).',
+
+  hasAudioConstantDCNoise:
+    'Renders a constant nonzero DC signal (0.5) through OfflineAudioContext and compares every output sample against the exact input constant. Digital rendering of a constant input is bit-exact on stock browsers; broadband deviations are evidence of audio noise injection that preserves digital silence but noises nonzero content.',
+
+  hasSharpEdgeReadbackNoise:
+    'Draws a hard two-tone edge at integer coordinates in Canvas 2D and WebGL (scissored clears - rasterization-independent) and compares every readback pixel against the exact tones. Real browsers produce exactly two pixel values; edge-confined single-bit deviations match content-aware anti-fingerprint noise that skips uniform fills but noises structured content. In self-identifying Brave, unit-delta noise is treated as nondiscriminative farbling.',
+
+  hasSiblingLayoutIncoherence:
+    'Measures a row of integer-width sibling elements at a fractional container position. Real layout is internally coherent: sibling positions differ by exactly their widths regardless of zoom or DPR. Independent per-position geometry noise breaks those exact offsets, which is reported as medium.',
+
+  hasPopupGeometryIncoherence:
+    'Opens a small probe popup and compares its geometry surfaces with the main window, then closes it immediately. CDP viewport emulation is per-target and never reaches new targets, so unpatched automation exposes contradictions: avail exceeding screen, popup screen dimensions differing from the main window, ignored size features resolving to the 800x600 headless default, or inconsistent browser-chrome deductions. Popup blockers make the probe N/A, not a pass.',
+
+  hasCoalescedFabricationIssue:
+    'Analyzes getCoalescedEvents batch shapes during mouse movement. Documented fabrication uses uniform 3-5 batch sizes, sub-event positions interpolated exactly along the movement vector, and timestamps spread across the prior 16ms frame window. Real input has polling-rate quantization, natural path curvature, and speed variance. All three signatures must corroborate across the stream before a weak finding is reported.',
+
   hasAdvancedBotSignals:
     'Looks for corroborated advanced interaction anomalies: synthetic (untrusted) events, clicks exactly at element center, clicks at (0,0), empty key-event codes, and unnaturally uniform keystroke intervals. Isolated low-weight behavioral noise below the anomaly threshold is not scored.',
 

@@ -481,3 +481,205 @@ export async function checkSpeechVoiceCoherence(): Promise<DetectionResult> {
     );
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Popup/new-target geometry coherence
+ *
+ * CDP viewport emulation is per-target: automation toolchains override the
+ * controlled page's metrics, but a popup opened with window.open is a new
+ * target that never receives the override. Native stealth patches cover this,
+ * but unpatched CDP automation - the common case - exposes the natural
+ * headless fiction in the popup: an 800x600 default screen/outer shape,
+ * ignored size features, impossible avail geometry, or a browser-chrome
+ * deduction inconsistent with the controlled main window.
+ * ------------------------------------------------------------------------ */
+
+interface PopupGeometrySnapshot {
+  innerWidth: number;
+  innerHeight: number;
+  outerWidth: number;
+  outerHeight: number;
+  screenWidth: number;
+  screenHeight: number;
+  availWidth: number;
+  availHeight: number;
+}
+
+function snapshotGeometry(win: Window): PopupGeometrySnapshot {
+  return {
+    innerWidth: win.innerWidth,
+    innerHeight: win.innerHeight,
+    outerWidth: win.outerWidth,
+    outerHeight: win.outerHeight,
+    screenWidth: win.screen.width,
+    screenHeight: win.screen.height,
+    availWidth: win.screen.availWidth,
+    availHeight: win.screen.availHeight,
+  };
+}
+
+export function analyzePopupGeometryCoherence(
+  main: PopupGeometrySnapshot,
+  popup: PopupGeometrySnapshot,
+  requested: { width: number; height: number }
+): { reasons: string[]; strongest: 'medium' | 'weak' | null; notes: Record<string, unknown> } {
+  const reasons: string[] = [];
+  let strongest: 'medium' | 'weak' | null = null;
+  const notes: Record<string, unknown> = {};
+  const escalate = (severity: 'medium' | 'weak') => {
+    if (severity === 'medium' || strongest === null) strongest = severity === 'medium' ? 'medium' : strongest ?? severity;
+    if (severity === 'medium') strongest = 'medium';
+  };
+
+  if (popup.availWidth > popup.screenWidth || popup.availHeight > popup.screenHeight) {
+    reasons.push('popup-avail-exceeds-screen');
+    escalate('medium');
+  }
+
+  if (popup.screenWidth !== main.screenWidth || popup.screenHeight !== main.screenHeight) {
+    reasons.push('popup-screen-dimensions-differ');
+    escalate('weak');
+    notes.mainScreen = `${main.screenWidth}x${main.screenHeight}`;
+    notes.popupScreen = `${popup.screenWidth}x${popup.screenHeight}`;
+  }
+
+  // The headless default fiction: a sized popup request is ignored and the new
+  // target reports exactly 800x600 outer dimensions.
+  if (
+    popup.outerWidth === 800 &&
+    popup.outerHeight === 600 &&
+    (requested.width !== 800 || requested.height !== 600) &&
+    (main.screenWidth > 800 || main.screenHeight > 600)
+  ) {
+    reasons.push('popup-default-headless-size');
+    escalate('medium');
+  }
+
+  const mainChromeY = main.outerHeight - main.innerHeight;
+  const popupChromeY = popup.outerHeight - popup.innerHeight;
+  notes.mainBrowserChromeY = mainChromeY;
+  notes.popupBrowserChromeY = popupChromeY;
+  // Popup windows can legitimately lack a bookmark bar (~24-28px), so only a
+  // large deduction mismatch is evidence: the CDP-override shape forces the
+  // main window deduction toward zero while the popup keeps the natural
+  // headless deduction (~143px) or vice versa.
+  if (
+    mainChromeY >= 0 &&
+    popupChromeY >= 0 &&
+    Math.abs(mainChromeY - popupChromeY) >= 60
+  ) {
+    reasons.push('popup-chrome-deduction-mismatch');
+    escalate('weak');
+  }
+
+  return { reasons, strongest, notes };
+}
+
+/**
+ * Open a small probe popup, compare its geometry surfaces with the main
+ * window, and close it immediately. Popup blockers or missing transient
+ * activation make the probe not applicable rather than a pass.
+ */
+export async function checkPopupGeometryCoherence(): Promise<DetectionResult> {
+  const artifactId = 'window:popup-geometry-coherence';
+  if (typeof window.open !== 'function') {
+    return notApplicable(
+      'environment',
+      artifactId,
+      'main',
+      'window-open-missing',
+      'window.open is not available for the popup geometry probe'
+    );
+  }
+  if (isMobileUA(navigator.userAgent || '')) {
+    return notApplicable(
+      'environment',
+      artifactId,
+      'main',
+      'mobile-popup-not-meaningful',
+      'Popup geometry coherence is only evaluated for desktop-class browsers'
+    );
+  }
+
+  const requested = { width: 420, height: 320 };
+  let popup: Window | null = null;
+  try {
+    popup = window.open('about:blank', '_blank', `width=${requested.width},height=${requested.height},left=60,top=60`);
+  } catch {
+    return inconclusive(
+      'environment',
+      artifactId,
+      'main',
+      'popup-open-error',
+      'window.open threw while probing popup geometry'
+    );
+  }
+
+  if (!popup) {
+    return notApplicable(
+      'environment',
+      artifactId,
+      'main',
+      'popup-blocked',
+      'Popup was blocked, so cross-target geometry cannot be compared'
+    );
+  }
+
+  try {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    if (popup.closed) {
+      return inconclusive(
+        'environment',
+        artifactId,
+        'main',
+        'popup-closed-early',
+        'Probe popup closed before geometry could be measured'
+      );
+    }
+
+    const main = snapshotGeometry(window);
+    const popupSnap = snapshotGeometry(popup);
+    const analysis = analyzePopupGeometryCoherence(main, popupSnap, requested);
+    const evidence = {
+      requested,
+      main,
+      popup: popupSnap,
+      ...analysis.notes,
+    };
+
+    if (analysis.reasons.length > 0) {
+      return finding(
+        analysis.strongest ?? 'weak',
+        'environment',
+        artifactId,
+        'main',
+        analysis.reasons[0],
+        `Popup window geometry contradicts the main window or physical possibility: ${analysis.reasons.join(', ')}`,
+        { ...evidence, reasons: analysis.reasons }
+      );
+    }
+
+    return pass(
+      'environment',
+      artifactId,
+      'main',
+      'popup-geometry-coherent',
+      'Popup window geometry is coherent with the main window',
+      evidence
+    );
+  } catch (e) {
+    return inconclusive(
+      'environment',
+      artifactId,
+      'main',
+      'popup-probe-error',
+      `Popup geometry probe failed: ${(e as Error).message}`
+    );
+  } finally {
+    try {
+      if (!popup.closed) popup.close();
+    } catch {
+      // Closing is best-effort.
+    }
+  }
+}

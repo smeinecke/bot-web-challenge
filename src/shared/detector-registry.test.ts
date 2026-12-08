@@ -14,10 +14,10 @@ describe('detector registry', () => {
     const readme = readFileSync('README.md', 'utf8');
     const agents = readFileSync('AGENTS.md', 'utf8');
 
-    expect(staticCount).toBe(50);
-    expect(interactionCount).toBe(7);
-    expect(readme).toContain('(50 bot detection signals)');
-    expect(agents).toContain('50 static detectors and 7 interaction detectors');
+    expect(staticCount).toBe(55);
+    expect(interactionCount).toBe(8);
+    expect(readme).toContain('(55 bot detection signals)');
+    expect(agents).toContain('55 static detectors and 8 interaction detectors');
 
     const missingDescriptions = getAllDetectors()
       .map(d => d.id)
@@ -37,7 +37,7 @@ describe('detector registry', () => {
   it('static and interaction configurations have the same static detector IDs in the same order', () => {
     const staticIds = getStaticDetectors().map(d => d.id);
     const interactionStaticIds = getInteractionDetectors()
-      .filter(d => !['insufficientObservationWindow', 'lowObservationSubmission', 'suspiciousClientSideBehavior', 'superHumanSpeed', 'hasCDPMouseLeak', 'hasCDPInputFidelityIssue', 'hasAdvancedBotSignals'].includes(d.id))
+      .filter(d => !['insufficientObservationWindow', 'lowObservationSubmission', 'suspiciousClientSideBehavior', 'superHumanSpeed', 'hasCDPMouseLeak', 'hasCDPInputFidelityIssue', 'hasCoalescedFabricationIssue', 'hasAdvancedBotSignals'].includes(d.id))
       .map(d => d.id);
     expect(interactionStaticIds).toEqual(staticIds);
   });

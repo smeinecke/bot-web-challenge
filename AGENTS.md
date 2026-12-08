@@ -29,7 +29,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (50 static + 7 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (55 static + 8 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -37,9 +37,12 @@ npm run build
 - `src/shared/cross-realm.ts` — generalized cross-realm consistency engine (main, same-origin iframe, blob iframe, worker, shared worker) driven by `DEFAULT_PROBES`.
 - `src/shared/gpu-coherence.ts` — WebGL/WebGPU and WebGL1/WebGL2 adapter coherence.
 - `src/shared/output-noise-checks.ts` — exact solid-fill Canvas/WebGL, digital-silence,
-  and integer-geometry readback probes for deterministic output noise.
+  and integer-geometry readback probes for deterministic output noise, plus
+  content-aware-noise probes: constant nonzero DC audio exactness, sharp-edge
+  two-tone canvas/WebGL exactness, and sibling layout coherence.
 - `src/shared/platform-coherence-checks.ts` — screen/media-query, storage-quota,
-  navigation-timing, and speech-voice platform coherence heuristics.
+  navigation-timing, speech-voice, and popup/new-target geometry platform
+  coherence heuristics.
 - `src/shared/timing-checks.ts` — timing integrity subsystem (see below).
 - `src/shared/challenge.ts` — Lab/Challenge mode planning and randomized detector subset selection.
 - `src/shared/ui-rendering.ts` — renders `ScoringResult` to DOM using the scored severity; `test-descriptions.ts` feeds the per-test help modal.
@@ -49,7 +52,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 50 static detectors and 7 interaction detectors.
+The registry currently contains 55 static detectors and 8 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -70,12 +73,15 @@ duplicated. Names below are registry detector IDs.
   `hasMissingBrowserChrome`, `hasScreenAvailabilityAnomaly`,
   `hasTouchInconsistency`, `hasViewportScreenCoherenceIssue`,
   `hasScreenMediaQueryIncoherence`, `hasStorageQuotaAnomaly`,
-  `hasNavigationTimingIncoherence`, `hasSpeechVoiceCoherenceIssue`: `window.chrome`
+  `hasNavigationTimingIncoherence`, `hasSpeechVoiceCoherenceIssue`,
+  `hasPopupGeometryIncoherence`: `window.chrome`
   shape; headless-Chrome indicators; very high core counts; default/extreme
   screen geometry; missing browser chrome; screen availability anomalies;
   touch/UA, viewport/screen/DPR/orientation coherence; screen/CSS media-query
   geometry coherence; unusually small desktop Chromium quotas; narrow
-  zero-DNS/connect-gap navigation timing shapes; desktop speech-voice presence.
+  zero-DNS/connect-gap navigation timing shapes; desktop speech-voice presence;
+  popup/new-target geometry coherence with the main window (CDP viewport
+  emulation never reaches new targets).
 - Navigator/engine integrity - `hasNavigatorIntegrityViolation`,
   `hasBrowserAPISurfaceMismatch`, `hasPluginsMimeTypesIssue`,
   `hasLocaleTimezoneIntlIssue`, `hasSyntheticEventTrustedInvariant`: native
@@ -104,12 +110,18 @@ duplicated. Names below are registry detector IDs.
   `hasInconsistentGPUFeatures`, `hasCanvasAvailabilityIssue`,
   `hasAudioFingerprintIssue`, `hasCanvasSolidFillNoise`, `hasAudioSilenceNoise`,
   `hasGeometryReadbackNoise`, `hasWebGLWebGPUCoherence`,
-  `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`: WebGL vendor/renderer inconsistencies and very low
+  `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`,
+  `hasWebGLAvailabilityIssue`, `hasAudioConstantDCNoise`,
+  `hasSharpEdgeReadbackNoise`, `hasSiblingLayoutIncoherence`: WebGL vendor/renderer inconsistencies and very low
   GPU limits; blocked/malformed canvas output and non-deterministic canvas
   `toDataURL`/`getImageData` reads; silent audio and non-deterministic repeated
   offline-audio renders; deterministic solid-fill/digital-silence noise;
   uniform subpixel geometry shifts; WebGL vs WebGPU, WebGL1 vs WebGL2, and
-  claimed-D3D11 shader-backend coherence.
+  claimed-D3D11 shader-backend coherence; complete absence of WebGL context
+  creation on a desktop-class browser (headless server shape); deviating samples
+  in constant nonzero DC audio renders; edge-confined deviations in exact
+  sharp-edge two-tone canvas/WebGL readbacks; and position-keyed geometry noise
+  breaking exact sibling layout offsets.
 - Cross-realm consistency - `hasCrossRealmInconsistency`: compares main,
   same-origin iframe, blob iframe, worker, and shared worker observations for
   UA, platform, languages, hardwareConcurrency, low-entropy userAgentData,
@@ -144,6 +156,10 @@ duplicated. Names below are registry detector IDs.
   code, very high-rate pointermove streams that never coalesce, and positive-future or
   non-monotonic trusted input timestamps - tracked without storing key/code
   values.
+- `hasCoalescedFabricationIssue`: fabricated coalesced-event batch signatures -
+  uniform 3-5 batch sizes, sub-event positions interpolated exactly along the
+  movement vector, and timestamps spread across the prior 16ms frame window -
+  corroborated across the stream before a weak finding is reported.
 
 ### Not currently covered
 
