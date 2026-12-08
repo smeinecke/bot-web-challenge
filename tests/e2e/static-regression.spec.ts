@@ -58,6 +58,23 @@ test.describe('static detector real-browser regression', () => {
     }
   });
 
+  test('CDP console serialization cost follows the attachment shape per engine', async ({ page }, testInfo) => {
+    const scoring = await runStaticDetectors(page);
+    const found = scoredFindings(scoring, 'hasCDPConsoleSerializationCost');
+    const results = findings(scoring, 'hasCDPConsoleSerializationCost');
+    if (testInfo.project.name.includes('chromium')) {
+      // The harness itself is a CDP-attached client: detection must fire here.
+      // Clean real-world chromium coverage comes from the unattached margins
+      // measured during calibration (medians 53-92, far above threshold).
+      expect(found.length).toBeGreaterThan(0);
+      expect(found[0].severity).toBe('weak');
+    } else {
+      // Firefox/WebKit: the cost structure is chromium-specific, the probe is N/A.
+      expect(found).toEqual([]);
+      expect(results.some(r => r.status === 'not-applicable')).toBe(true);
+    }
+  });
+
   test('injected canvas and audio noise is detected', async ({ page }) => {
     await page.context().addInitScript(() => {
       let canvasReadCount = 0;

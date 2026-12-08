@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 61 static detectors and 9 interaction detectors.
+The registry currently contains 62 static detectors and 9 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 

@@ -24,6 +24,7 @@ import * as crossRealm from './cross-realm';
 import * as gpuCoherence from './gpu-coherence';
 import * as outputNoiseChecks from './output-noise-checks';
 import * as platformCoherenceChecks from './platform-coherence-checks';
+import * as cdpAttachmentChecks from './cdp-attachment-checks';
 import { checkTimingIntegrity } from './timing-checks';
 
 export interface DetectorRegistryEntry {
@@ -708,6 +709,17 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     description: 'CDP automation globals detected',
     defaultSeverity: 'strong',
     run: () => browserChecks.checkAutomatedWithCDP(),
+  },
+  {
+    id: 'hasCDPConsoleSerializationCost',
+    artifactId: 'cdp:console-serialization-cost',
+    category: 'cdp',
+    context: 'main',
+    critical: false,
+    isAsync: true,
+    description: 'console.log object serialization cost consistent with an attached CDP client',
+    defaultSeverity: 'weak',
+    run: () => cdpAttachmentChecks.checkConsoleSerializationCost(),
   },
   {
     id: 'hasInconsistentClientHints',
