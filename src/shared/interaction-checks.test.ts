@@ -371,7 +371,7 @@ describe('interaction checks', () => {
 });
 
 describe('coalesced fabrication analysis', () => {
-  function fabricatedSample(count: number, x0: number, y0: number, x1: number, y1: number, ts: number) {
+  function fabricatedSample(count: number, x0: number, y0: number, x1: number, y1: number) {
     const vx = x1 - x0;
     const vy = y1 - y0;
     const subs = [];
@@ -391,7 +391,7 @@ describe('coalesced fabrication analysis', () => {
     const { analyzeCoalescedBatchShapes } = await import('./interaction-checks');
     const samples = [];
     for (let i = 0; i < 12; i++) {
-      samples.push(fabricatedSample(3 + (i % 3), i * 40, 100, i * 40 + 40, 104, i * 16));
+      samples.push(fabricatedSample(3 + (i % 3), i * 40, 100, i * 40 + 40, 104));
     }
     const analysis = analyzeCoalescedBatchShapes(samples);
     expect(analysis.evaluableSamples).toBeGreaterThanOrEqual(8);
