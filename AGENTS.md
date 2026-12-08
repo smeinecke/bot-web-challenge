@@ -228,6 +228,25 @@ suite (harnesses in `/tmp` are ephemeral; rebuild from the project history):
     compartment - page `window` expandos (e.g. `lastStaticScoring`) are
     invisible to Playwright `evaluate`. Scoring completes fine; extract
     results from the rendered DOM or the JSON-output `<pre>` instead.
+- **CloakBrowser v146** (Chromium kernel, keyless legacy build, noise on by
+  default - the only adversary tested with production noise active):
+  - Static page: `suspicious` (score ~15.5). Every classic automation signal
+    is clean (webdriver false, no UA markers, coherent chrome object/plugins,
+    no headless indicators), but the noise battery fires at every layer:
+    solid-fill, sharp-edge, geometry uniform-shift, silence, constant-DC,
+    passthrough, and translation-invariance - their noise is deterministic
+    and cross-realm consistent but NOT content-aware, so even the original
+    solid-fill/silence probes catch it.
+  - Interactions page: `bot` (score 18). Their CDP-input mimicking patches
+    introduce NEW artifacts absent from unpatched CDP input:
+    `future-input-timestamps` (their fabricated timestamps run ahead of the
+    page clock) and `fabricated-coalesced-batches` (they synthesize coalesced
+    event batches to mimic real input, and the layer-3 fabrication detector
+    catches the pattern). Control: stock chromium+playwright shows neither.
+  - Lessons: input-mimicking patches can make detection worse for the
+    adversary than unpatched CDP; content-aware noise design is the only
+    noise design worth implementing, and even then translation/passthrough
+    invariants remain.
 - **Dead ends checked** (do not implement): `navigator.buildID` frozen at
   `20181001000000` is stock Firefox behavior, not an RFP artifact;
   `-moz-osx-font-smoothing` and Arial/Helvetica metric comparisons are
