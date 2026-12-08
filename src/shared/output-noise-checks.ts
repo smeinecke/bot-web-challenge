@@ -1438,3 +1438,394 @@ export function compareCanvasProbePixels(
     maxChannelDelta,
   };
 }
+
+/* --------------------------------------------------------------------------
+ * Translation invariance
+ *
+ * Rasterization of integer-positioned, hard-edged opaque content does not
+ * depend on absolute position on stock browsers: nothing in the rendering
+ * pipeline keys on device coordinates for this content class. Noise engines
+ * that key injection on pixel position (the v2 generation does, to defeat the
+ * uniform-shift detector) necessarily break that invariance. The probe draws
+ * the same maximally non-flat texture at two integer offsets, reads the whole
+ * canvas in one call so both regions share a single readback context, and
+ * compares them bit-exactly.
+ * ------------------------------------------------------------------------ */
+
+export interface TranslationAnalysis {
+  comparedPixels: number;
+  differingPixels: number;
+  maxChannelDelta: number;
+  alphaDifferences: number;
+  invariant: boolean;
+}
+
+/** Compare two same-size RGBA tile readbacks bit-exactly. */
+export function analyzeTranslationInvariance(
+  tileA: ArrayLike<number>,
+  tileB: ArrayLike<number>
+): TranslationAnalysis {
+  const comparedPixels = Math.floor(Math.min(tileA.length, tileB.length) / 4);
+  let differingPixels = 0;
+  let maxChannelDelta = 0;
+  let alphaDifferences = 0;
+  for (let pixel = 0; pixel < comparedPixels; pixel++) {
+    const base = pixel * 4;
+    let differs = false;
+    for (let channel = 0; channel < 3; channel++) {
+      const delta = Math.abs(tileA[base + channel] - tileB[base + channel]);
+      if (delta !== 0) {
+        differs = true;
+        maxChannelDelta = Math.max(maxChannelDelta, delta);
+      }
+    }
+    if (tileA[base + 3] !== tileB[base + 3]) {
+      differs = true;
+      alphaDifferences++;
+    }
+    if (differs) differingPixels++;
+  }
+  return {
+    comparedPixels,
+    differingPixels,
+    maxChannelDelta,
+    alphaDifferences,
+    invariant: differingPixels === 0 && tileA.length === tileB.length,
+  };
+}
+
+function probeTranslationInvariance(tile = 24, gap = 64): TranslationAnalysis | null {
+  const width = tile * 2 + gap + 16;
+  const height = tile + 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Maximally non-flat texture: deterministic pseudo-random opaque colors in
+  // 2x2 blocks. Axis-aligned integer edges rasterize exactly and position-
+  // invariantly on stock engines, while every pixel neighborhood is non-flat -
+  // the content class readback noise targets.
+  const drawTile = (ox: number, oy: number): void => {
+    let state = 0x9e3779b9;
+    const next = (): number => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state;
+    };
+    for (let by = 0; by < tile / 2; by++) {
+      for (let bx = 0; bx < tile / 2; bx++) {
+        const r = 32 + (next() % 192);
+        const g = 32 + (next() % 192);
+        const b = 32 + (next() % 192);
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(ox + bx * 2, oy + by * 2, 2, 2);
+      }
+    }
+  };
+  drawTile(8, 8);
+  drawTile(8 + gap + tile, 8);
+
+  try {
+    const image = ctx.getImageData(0, 0, width, height).data;
+    const extract = (ox: number, oy: number): number[] => {
+      const out: number[] = [];
+      for (let y = 0; y < tile; y++) {
+        for (let x = 0; x < tile; x++) {
+          const base = ((oy + y) * width + (ox + x)) * 4;
+          out.push(image[base], image[base + 1], image[base + 2], image[base + 3]);
+        }
+      }
+      return out;
+    };
+    return analyzeTranslationInvariance(extract(8, 8), extract(8 + gap + tile, 8));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Check translation invariance of exact hard-edged content. Deviations mean
+ * the readback depends on absolute position - impossible for this content
+ * class on a stock engine.
+ */
+export function checkCanvasTranslationIncoherence(): DetectionResult {
+  const artifactId = 'canvas:translation-incoherence';
+  try {
+    const analysis = probeTranslationInvariance();
+    if (!analysis) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'canvas-2d-missing',
+        'Canvas 2D is not available for the translation-invariance probe'
+      );
+    }
+    const evidence = {
+      comparedPixels: analysis.comparedPixels,
+      differingPixels: analysis.differingPixels,
+      maxChannelDelta: analysis.maxChannelDelta,
+      alphaDifferences: analysis.alphaDifferences,
+    };
+    if (!analysis.invariant) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'position-dependent-readback',
+        'Identical integer-positioned content read back at two offsets differs - hard-edged opaque rasterization is translation-invariant on stock browsers, so the readback carries position-keyed noise',
+        evidence
+      );
+      result.evidenceFamily = 'canvas-output-manipulation';
+      return result;
+    }
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'translation-invariant',
+      'Identical hard-edged content reads back bit-identically across positions'
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'translation-probe-error',
+      `Translation-invariance probe failed: ${(e as Error).message}`
+    );
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Redraw-history invariance
+ *
+ * A canvas readback reflects only the current bitmap. How often identical
+ * content was drawn cannot influence it on a stock engine - yet adaptive noise
+ * designs meter injection by draw count (the v2 density cap) to stay sparse,
+ * which makes the readback a function of redraw history.
+ * ------------------------------------------------------------------------ */
+
+/**
+ * Check redraw-history invariance: identical content read after one draw vs
+ * after 64 identical redraws must be bit-identical.
+ */
+export function checkCanvasRedrawDependence(): DetectionResult {
+  const artifactId = 'canvas:redraw-history-dependence';
+  try {
+    const width = 40;
+    const height = 40;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'canvas-2d-missing',
+        'Canvas 2D is not available for the redraw-history probe'
+      );
+    }
+
+    const drawScene = (): void => {
+      let state = 0x7f4a7c15;
+      const next = (): number => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state;
+      };
+      for (let by = 0; by < height / 2; by++) {
+        for (let bx = 0; bx < width / 2; bx++) {
+          const r = 32 + (next() % 192);
+          const g = 32 + (next() % 192);
+          const b = 32 + (next() % 192);
+          ctx.fillStyle = `rgb(${r},${g},${b})`;
+          ctx.fillRect(bx * 2, by * 2, 2, 2);
+        }
+      }
+    };
+
+    drawScene();
+    const first = new Uint8ClampedArray(ctx.getImageData(0, 0, width, height).data);
+    for (let i = 0; i < 63; i++) drawScene();
+    const afterRedraws = new Uint8ClampedArray(ctx.getImageData(0, 0, width, height).data);
+
+    const comparison = compareCanvasProbePixels(first, afterRedraws);
+    const evidence = {
+      redraws: 63,
+      comparedPixels: comparison.totalPixels,
+      differingPixels: comparison.differingPixels,
+      maxChannelDelta: comparison.maxChannelDelta,
+    };
+    if (!comparison.equal) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'redraw-history-dependent-readback',
+        'Readback of identical canvas content differs after repeated redraws - a stock readback reflects only the current bitmap, so injection is metered by draw count',
+        evidence
+      );
+      result.evidenceFamily = 'canvas-output-manipulation';
+      return result;
+    }
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'redraw-history-invariant',
+      'Readback is invariant across 64 identical redraws'
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'redraw-probe-error',
+      `Redraw-history probe failed: ${(e as Error).message}`
+    );
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Audio pass-through exactness
+ *
+ * Offline audio rendering is a digital floating-point pipeline. A buffer
+ * source connected directly to the destination copies its samples exactly on
+ * stock engines - there is no analog stage, no dithering, no hardware variance
+ * to hide in. ANY deviation, however small, on ANY content - constant or not -
+ * is positive proof of manipulation. This closes the audio surface entirely:
+ * unlike complex canvas rasterization, audio has no natural-variance cover.
+ * ------------------------------------------------------------------------ */
+
+export interface PassthroughAnalysis {
+  comparedSamples: number;
+  deviatingSamples: number;
+  maxDeviation: number;
+  exact: boolean;
+}
+
+/** Compare rendered pass-through samples against the source bit-exactly. */
+export function analyzePassthroughSamples(
+  source: ArrayLike<number>,
+  rendered: ArrayLike<number>
+): PassthroughAnalysis {
+  const comparedSamples = Math.min(source.length, rendered.length);
+  let deviatingSamples = 0;
+  let maxDeviation = 0;
+  for (let i = 0; i < comparedSamples; i++) {
+    const delta = Math.abs(source[i] - rendered[i]);
+    if (delta !== 0) {
+      deviatingSamples++;
+      maxDeviation = Math.max(maxDeviation, delta);
+    }
+  }
+  return {
+    comparedSamples,
+    deviatingSamples,
+    maxDeviation,
+    exact: deviatingSamples === 0 && source.length === rendered.length,
+  };
+}
+
+async function renderPassthroughProbe(
+  OfflineContextCtor: typeof OfflineAudioContext,
+  sampleCount = 512
+): Promise<{ source: Float32Array; rendered: Float32Array } | null> {
+  const context = new OfflineContextCtor(1, sampleCount, 44100);
+  const buffer = context.createBuffer(1, sampleCount, 44100);
+  const samples = buffer.getChannelData(0);
+  // Non-constant deterministic content: a decaying pseudo-random sequence
+  // within +-0.8. Constant content is already covered; this probes the
+  // non-exact-content space where noise might try to hide.
+  let state = 0x2f6e2b1d;
+  for (let i = 0; i < sampleCount; i++) {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    samples[i] = (((state % 1000) / 1000) * 1.6 - 0.8) * Math.exp(-i / sampleCount);
+  }
+  // Firefox detaches the source AudioBuffer once rendering consumes it, so
+  // the exact input copy must be taken before the render starts.
+  const sourceCopy = new Float32Array(samples);
+  const sourceNode = context.createBufferSource();
+  sourceNode.buffer = buffer;
+  sourceNode.connect(context.destination);
+  sourceNode.start(0);
+  const rendered = await context.startRendering();
+  return {
+    source: sourceCopy,
+    rendered: new Float32Array(rendered.getChannelData(0)),
+  };
+}
+
+/**
+ * Check bit-exact pass-through of non-constant audio. Any deviation at all is
+ * manipulation - digital pipelines have no natural variance.
+ */
+export async function checkAudioPassthroughNoise(): Promise<DetectionResult> {
+  const artifactId = 'audio:passthrough-noise';
+  const OfflineContextCtor =
+    typeof OfflineAudioContext !== 'undefined'
+      ? OfflineAudioContext
+      : ((window as unknown) as Record<string, unknown>).webkitOfflineAudioContext as
+          | typeof OfflineAudioContext
+          | undefined;
+  if (!OfflineContextCtor) {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'offline-audio-missing',
+      'OfflineAudioContext is not available for the pass-through probe'
+    );
+  }
+  try {
+    const probe = await renderPassthroughProbe(OfflineContextCtor);
+    if (!probe) {
+      return inconclusive(
+        'fingerprint',
+        artifactId,
+        'main',
+        'passthrough-render-failed',
+        'Pass-through audio probe rendering failed'
+      );
+    }
+    const analysis = analyzePassthroughSamples(probe.source, probe.rendered);
+    const evidence = {
+      comparedSamples: analysis.comparedSamples,
+      deviatingSamples: analysis.deviatingSamples,
+      maxDeviation: analysis.maxDeviation,
+    };
+    if (!analysis.exact) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'passthrough-not-bit-exact',
+        'Direct buffer-source audio rendering is not bit-exact - digital pipelines copy samples exactly on stock browsers, so the render carries injected noise',
+        evidence
+      );
+      result.evidenceFamily = 'audio-output-manipulation';
+      return result;
+    }
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'passthrough-bit-exact',
+      'Direct buffer-source audio rendering is bit-exact'
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'passthrough-probe-error',
+      `Pass-through audio probe failed: ${(e as Error).message}`
+    );
+  }
+}

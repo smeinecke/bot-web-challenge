@@ -289,3 +289,67 @@ describe('canvas probe comparison', () => {
     expect(cmp.maxChannelDelta).toBe(1);
   });
 });
+
+describe('translation invariance analysis', () => {
+  it('accepts bit-identical tiles', async () => {
+    const { analyzeTranslationInvariance } = await import('./output-noise-checks');
+    const tile: number[] = [];
+    for (let i = 0; i < 16; i++) tile.push(10 + i, 20 + i, 30 + i, 255);
+    const analysis = analyzeTranslationInvariance(tile, [...tile]);
+    expect(analysis.invariant).toBe(true);
+    expect(analysis.differingPixels).toBe(0);
+  });
+
+  it('detects position-keyed noise deviations', async () => {
+    const { analyzeTranslationInvariance } = await import('./output-noise-checks');
+    const tileA: number[] = [];
+    for (let i = 0; i < 16; i++) tileA.push(10 + i, 20 + i, 30 + i, 255);
+    const tileB = [...tileA];
+    tileB[4] = tileA[4] + 1; // one LSB deviation in the green channel of pixel 1
+    const analysis = analyzeTranslationInvariance(tileA, tileB);
+    expect(analysis.invariant).toBe(false);
+    expect(analysis.differingPixels).toBe(1);
+    expect(analysis.maxChannelDelta).toBe(1);
+    expect(analysis.alphaDifferences).toBe(0);
+  });
+
+  it('tracks alpha differences separately', async () => {
+    const { analyzeTranslationInvariance } = await import('./output-noise-checks');
+    const tileA: number[] = [];
+    for (let i = 0; i < 4; i++) tileA.push(100, 100, 100, 255);
+    const tileB = [...tileA];
+    tileB[3] = 254;
+    const analysis = analyzeTranslationInvariance(tileA, tileB);
+    expect(analysis.invariant).toBe(false);
+    expect(analysis.alphaDifferences).toBe(1);
+  });
+});
+
+describe('audio pass-through analysis', () => {
+  it('accepts bit-exact copies', async () => {
+    const { analyzePassthroughSamples } = await import('./output-noise-checks');
+    const source = new Float32Array([0.5, -0.25, 0.125, -0.0625, 0.0]);
+    const analysis = analyzePassthroughSamples(source, new Float32Array(source));
+    expect(analysis.exact).toBe(true);
+    expect(analysis.deviatingSamples).toBe(0);
+  });
+
+  it('detects sub-ULP-scale injected noise', async () => {
+    const { analyzePassthroughSamples } = await import('./output-noise-checks');
+    const source = new Float32Array([0.5, -0.25, 0.125, -0.0625]);
+    const rendered = new Float32Array(source);
+    rendered[1] = source[1] + 5e-6;
+    const analysis = analyzePassthroughSamples(source, rendered);
+    expect(analysis.exact).toBe(false);
+    expect(analysis.deviatingSamples).toBe(1);
+    expect(analysis.maxDeviation).toBeGreaterThan(4e-6);
+    expect(analysis.maxDeviation).toBeLessThan(6e-6);
+  });
+
+  it('rejects length mismatches', async () => {
+    const { analyzePassthroughSamples } = await import('./output-noise-checks');
+    const source = new Float32Array([0.5, -0.25]);
+    const analysis = analyzePassthroughSamples(source, new Float32Array([0.5]));
+    expect(analysis.exact).toBe(false);
+  });
+});

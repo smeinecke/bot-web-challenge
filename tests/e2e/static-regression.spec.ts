@@ -48,6 +48,9 @@ test.describe('static detector real-browser regression', () => {
       'hasNavigationTimingIncoherence',
       'hasSpeechVoiceCoherenceIssue',
       'hasWebGLShaderBackendIncoherence',
+      'hasCanvasTranslationIncoherence',
+      'hasCanvasRedrawDependence',
+      'hasAudioPassthroughNoise',
     ];
 
     for (const detectorId of detectorIds) {

@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (57 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (60 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 57 static detectors and 9 interaction detectors.
+The registry currently contains 60 static detectors and 9 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -122,7 +122,9 @@ duplicated. Names below are registry detector IDs.
   `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`,
   `hasWebGLAvailabilityIssue`, `hasWebGLContextAttributeIncoherence`,
   `hasAudioConstantDCNoise`, `hasTextMetricsIncoherence`,
-  `hasSharpEdgeReadbackNoise`, `hasSiblingLayoutIncoherence`: WebGL vendor/renderer inconsistencies and very low
+  `hasSharpEdgeReadbackNoise`, `hasSiblingLayoutIncoherence`,
+  `hasCanvasTranslationIncoherence`, `hasCanvasRedrawDependence`,
+  `hasAudioPassthroughNoise`: WebGL vendor/renderer inconsistencies and very low
   GPU limits; blocked/malformed canvas output and non-deterministic canvas
   `toDataURL`/`getImageData` reads; silent audio and non-deterministic repeated
   offline-audio renders; deterministic solid-fill/digital-silence noise;
@@ -134,8 +136,12 @@ duplicated. Names below are registry detector IDs.
   divergence on long probe strings (content-keyed or constant-factor text noise);
   deviating samples
   in constant nonzero DC audio renders; edge-confined deviations in exact
-  sharp-edge two-tone canvas/WebGL readbacks; and position-keyed geometry noise
-  breaking exact sibling layout offsets.
+  sharp-edge two-tone canvas/WebGL readbacks; position-keyed geometry noise
+  breaking exact sibling layout offsets; position-keyed canvas noise breaking
+  rasterization translation invariance; redraw-history-dependent canvas readbacks
+  from adaptive noise metering; and non-bit-exact direct buffer-source audio
+  rendering, which closes the audio noise surface entirely since digital
+  pipelines have no natural variance.
 - Cross-realm consistency - `hasCrossRealmInconsistency`: compares main,
   same-origin iframe, blob iframe, worker, and shared worker observations for
   UA, platform, languages, hardwareConcurrency, low-entropy userAgentData,

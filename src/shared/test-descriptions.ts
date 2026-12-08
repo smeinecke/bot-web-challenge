@@ -155,6 +155,15 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasSiblingLayoutIncoherence:
     'Measures a row of integer-width sibling elements at a fractional container position. Real layout is internally coherent: sibling positions differ by exactly their widths regardless of zoom or DPR. Independent per-position geometry noise breaks those exact offsets, which is reported as medium.',
 
+  hasCanvasTranslationIncoherence:
+    'Draws the same maximally non-flat opaque texture at two integer offsets, reads the whole canvas in one call, and compares the tiles bit-exactly. Hard-edged integer-positioned rasterization is translation-invariant on stock browsers, so any difference proves the readback depends on absolute position - the signature of position-keyed noise injection.',
+
+  hasCanvasRedrawDependence:
+    'Reads identical textured canvas content after one draw and after 64 identical redraws. A stock readback reflects only the current bitmap; any difference proves injection is metered by draw count - the adaptive-density shape noise designs use to stay sparse.',
+
+  hasAudioPassthroughNoise:
+    'Renders non-constant audio from a buffer source connected directly to the destination and compares output samples bit-exactly. Digital floating-point pipelines copy samples exactly on stock browsers - there is no analog stage or hardware variance. Any deviation at all, constant content or not, is positive proof of audio manipulation. This closes the audio noise surface entirely.',
+
   hasPopupGeometryIncoherence:
     'Opens a small probe popup and compares its geometry surfaces with the main window, then closes it immediately. CDP viewport emulation is per-target and never reaches new targets, so unpatched automation exposes contradictions: avail exceeding screen, popup screen dimensions differing from the main window, ignored size features resolving to the 800x600 headless default, or inconsistent browser-chrome deductions. It also compares a fixed canvas render between main and popup: stock browsers produce identical output in every window, while per-target noise seeds diverge. Popup blockers make the probe N/A, not a pass.',
 
