@@ -15,6 +15,7 @@ import {
   type DetectionResult,
 } from './detector-types';
 import { isBravePrivacyBrowser } from './privacy-browser';
+import { compareCanvasProbePixels, renderCanvasProbePixels } from './output-noise-checks';
 
 function isMobileUA(ua: string): boolean {
   return /Mobile|Android|iPhone|iPad|iPod/.test(ua);
@@ -647,15 +648,51 @@ export async function checkPopupGeometryCoherence(): Promise<DetectionResult> {
       ...analysis.notes,
     };
 
-    if (analysis.reasons.length > 0) {
+    // Cross-target output comparison: per-target fingerprint noise seeds
+    // diverge even when geometry is coherent, while stock browsers render
+    // identical output in every window of the same browser instance.
+    let canvasComparison: ReturnType<typeof compareCanvasProbePixels> | null = null;
+    try {
+      const mainPixels = renderCanvasProbePixels(document);
+      const popupPixels = popup.document ? renderCanvasProbePixels(popup.document) : null;
+      if (mainPixels && popupPixels) {
+        canvasComparison = compareCanvasProbePixels(mainPixels, popupPixels);
+      }
+    } catch {
+      canvasComparison = null;
+    }
+
+    const reasons = [...analysis.reasons];
+    let strongest = analysis.strongest;
+    if (canvasComparison && !canvasComparison.equal) {
+      // Tiny localized diffs can reflect per-monitor font rasterization in
+      // mixed-DPI setups; broadband divergence cannot.
+      if (canvasComparison.diffRatio > 0.02) {
+        reasons.push('popup-canvas-output-diverges');
+        strongest = 'medium';
+      }
+    }
+
+    if (reasons.length > 0) {
       return finding(
-        analysis.strongest ?? 'weak',
+        strongest ?? 'weak',
         'environment',
         artifactId,
         'main',
-        analysis.reasons[0],
-        `Popup window geometry contradicts the main window or physical possibility: ${analysis.reasons.join(', ')}`,
-        { ...evidence, reasons: analysis.reasons }
+        reasons[0],
+        `Popup window contradicts the main window or physical possibility: ${reasons.join(', ')}`,
+        {
+          ...evidence,
+          reasons,
+          canvas: canvasComparison
+            ? {
+                equal: canvasComparison.equal,
+                diffRatio: canvasComparison.diffRatio,
+                differingPixels: canvasComparison.differingPixels,
+                maxChannelDelta: canvasComparison.maxChannelDelta,
+              }
+            : 'unavailable',
+        }
       );
     }
 
@@ -664,8 +701,18 @@ export async function checkPopupGeometryCoherence(): Promise<DetectionResult> {
       artifactId,
       'main',
       'popup-geometry-coherent',
-      'Popup window geometry is coherent with the main window',
-      evidence
+      'Popup window geometry and rendering output are coherent with the main window',
+      {
+        ...evidence,
+        canvas: canvasComparison
+          ? {
+              equal: canvasComparison.equal,
+              diffRatio: canvasComparison.diffRatio,
+              differingPixels: canvasComparison.differingPixels,
+              maxChannelDelta: canvasComparison.maxChannelDelta,
+            }
+          : 'unavailable',
+      }
     );
   } catch (e) {
     return inconclusive(

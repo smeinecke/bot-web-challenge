@@ -1129,6 +1129,18 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     run: () => outputNoiseChecks.checkSharpEdgeReadbackNoise(),
   },
   {
+    id: 'hasTextMetricsIncoherence',
+    artifactId: 'text:metrics-coherence',
+    category: 'fingerprint',
+    evidenceFamily: 'text-metrics-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Font-metrics additivity and measureText/layout coherence',
+    defaultSeverity: 'weak',
+    run: () => outputNoiseChecks.checkTextMetricsCoherence(),
+  },
+  {
     id: 'hasSiblingLayoutIncoherence',
     artifactId: 'geometry:sibling-layout-incoherence',
     category: 'fingerprint',

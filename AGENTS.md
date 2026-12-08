@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (56 static + 8 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (57 static + 8 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 56 static detectors and 8 interaction detectors.
+The registry currently contains 57 static detectors and 8 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -85,7 +85,9 @@ duplicated. Names below are registry detector IDs.
   geometry coherence; unusually small desktop Chromium quotas; narrow
   zero-DNS/connect-gap navigation timing shapes; desktop speech-voice presence;
   popup/new-target geometry coherence with the main window (CDP viewport
-  emulation never reaches new targets).
+  emulation never reaches new targets) plus cross-target canvas output
+  comparison - stock browsers render identical output in every window, while
+  per-target noise seeds diverge.
 - Navigator/engine integrity - `hasNavigatorIntegrityViolation`,
   `hasBrowserAPISurfaceMismatch`, `hasPluginsMimeTypesIssue`,
   `hasLocaleTimezoneIntlIssue`, `hasSyntheticEventTrustedInvariant`: native
@@ -116,7 +118,7 @@ duplicated. Names below are registry detector IDs.
   `hasGeometryReadbackNoise`, `hasWebGLWebGPUCoherence`,
   `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`,
   `hasWebGLAvailabilityIssue`, `hasWebGLContextAttributeIncoherence`,
-  `hasAudioConstantDCNoise`,
+  `hasAudioConstantDCNoise`, `hasTextMetricsIncoherence`,
   `hasSharpEdgeReadbackNoise`, `hasSiblingLayoutIncoherence`: WebGL vendor/renderer inconsistencies and very low
   GPU limits; blocked/malformed canvas output and non-deterministic canvas
   `toDataURL`/`getImageData` reads; silent audio and non-deterministic repeated
@@ -125,7 +127,9 @@ duplicated. Names below are registry detector IDs.
   claimed-D3D11 shader-backend coherence; complete absence of WebGL context
   creation on a desktop-class browser (headless server shape); WebGL context
   attribute reports contradicting actual drawing buffer behavior (profile-driven
-  attribute spoofing); deviating samples
+  attribute spoofing); font-metrics additivity violations and measureText/layout
+  divergence on long probe strings (content-keyed or constant-factor text noise);
+  deviating samples
   in constant nonzero DC audio renders; edge-confined deviations in exact
   sharp-edge two-tone canvas/WebGL readbacks; and position-keyed geometry noise
   breaking exact sibling layout offsets.
@@ -203,6 +207,7 @@ the groups actually used for independence.
 
 Current families include `browser-identity-spoofing`,
 `canvas-output-manipulation`, `audio-output-manipulation`,
+`text-metrics-manipulation`,
 `webgl-adapter-manipulation`, `geometry-output-manipulation`,
 `cdp-input-synthesis`, `permissions-manipulation`,
 `media-devices-manipulation`, `timezone-spoofing`, and `timing-manipulation`.

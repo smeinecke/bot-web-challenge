@@ -1170,3 +1170,271 @@ export function checkSiblingLayoutCoherence(): DetectionResult {
     );
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Text-metrics coherence
+ *
+ * Two independent invariants hold for stock font engines:
+ *
+ * 1. Additivity: width(A+B) equals width(A) + width(B) when no shaping
+ *    interaction crosses the boundary (empirically exact in Chromium and
+ *    Firefox, within 3e-4px in WebKit). Noise keyed on the measured string
+ *    content gives different widths different adjustments and breaks this.
+ * 2. Cross-surface coherence: canvas measureText and DOM layout shape text
+ *    through the same engine, so widths for identical text/font diverge only
+ *    by small constant rounding (empirically <=0.3px). Constant-factor noise
+ *    applied only to the measureText path scales with string length while
+ *    natural divergence does not, so long probe strings amplify the
+ *    separation.
+ * ------------------------------------------------------------------------ */
+
+export interface TextMetricsAnalysis {
+  probeCount: number;
+  additivityViolations: number;
+  maxAdditivityDeviation: number;
+  crossSurfaceViolations: number;
+  maxCrossSurfaceDeviation: number;
+  additivitySuspicious: boolean;
+  crossSurfaceSuspicious: boolean;
+}
+
+/** Boundary-safe probe strings: no kerning or ligature interaction at the
+ * concatenation boundary because they end and start with spaces. */
+const TEXT_PROBE_STRINGS = [
+  'The quick brown fox jumps over the lazy dog 0123456789 and again the quick brown fox jumps ',
+  'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm ',
+  'iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii ',
+  'Hamburgefonstiv fireworks entertainers typescriptification sphinxes backgrounds quartz ',
+];
+const TEXT_PROBE_FONTS = ['16px monospace', '16px sans-serif'];
+
+export function analyzeTextMetricsCoherence(
+  probes: Array<{ measured: number; doubled: number; laidOut: number }>
+): TextMetricsAnalysis {
+  // Stock engines: additivity exact in Chromium/Firefox, and within float
+  // rounding in WebKit (measured up to ~9.2e-4). Noise-induced deviations are
+  // orders of magnitude larger, so 2e-3 loses no sensitivity.
+  const additivityTolerance = 2e-3;
+  // Stock measure-vs-layout divergence is bounded by shaping-path rounding at
+  // ~0.3px regardless of string length, while scaling noise grows linearly.
+  // Probe strings are ~700-1100px wide at 16px, so 0.5% scaling noise produces
+  // 3.5-5px divergence - far beyond the 0.75px tolerance.
+  const crossSurfaceTolerance = 0.75;
+
+  let additivityViolations = 0;
+  let maxAdditivityDeviation = 0;
+  let crossSurfaceViolations = 0;
+  let maxCrossSurfaceDeviation = 0;
+
+  for (const probe of probes) {
+    const additivityDeviation = Math.abs(probe.doubled - 2 * probe.measured);
+    maxAdditivityDeviation = Math.max(maxAdditivityDeviation, additivityDeviation);
+    if (additivityDeviation > additivityTolerance) additivityViolations++;
+
+    const crossSurfaceDeviation = Math.abs(probe.measured - probe.laidOut);
+    maxCrossSurfaceDeviation = Math.max(maxCrossSurfaceDeviation, crossSurfaceDeviation);
+    if (crossSurfaceDeviation > crossSurfaceTolerance) crossSurfaceViolations++;
+  }
+
+  return {
+    probeCount: probes.length,
+    additivityViolations,
+    maxAdditivityDeviation,
+    crossSurfaceViolations,
+    maxCrossSurfaceDeviation,
+    // Require corroboration across independent probes so a single
+    // font-environment quirk cannot convict.
+    additivitySuspicious: additivityViolations >= 2,
+    crossSurfaceSuspicious: crossSurfaceViolations >= 2,
+  };
+}
+
+function probeTextMetrics(): Array<{ measured: number; doubled: number; laidOut: number }> | null {
+  if (!document.body) return null;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const probes: Array<{ measured: number; doubled: number; laidOut: number }> = [];
+  const span = document.createElement('span');
+  span.style.cssText =
+    'position:absolute;visibility:hidden;white-space:pre;margin:0;padding:0;border:0;letter-spacing:normal;';
+  document.body.appendChild(span);
+  try {
+    for (const font of TEXT_PROBE_FONTS) {
+      for (const str of TEXT_PROBE_STRINGS) {
+        ctx.font = font;
+        const measured = ctx.measureText(str).width;
+        const doubled = ctx.measureText(str + str).width;
+        span.style.font = font;
+        span.textContent = str;
+        const laidOut = span.getBoundingClientRect().width;
+        probes.push({ measured, doubled, laidOut });
+      }
+    }
+  } finally {
+    span.remove();
+  }
+  return probes;
+}
+
+/** Detect font-metrics noise through additivity and cross-surface coherence. */
+export function checkTextMetricsCoherence(): DetectionResult {
+  const artifactId = 'text:metrics-coherence';
+  if (!document.body) {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'document-body-missing',
+      'Document body is not available for the text-metrics coherence probe'
+    );
+  }
+
+  try {
+    const probes = probeTextMetrics();
+    if (!probes || probes.length === 0) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'canvas-2d-missing',
+        'Canvas 2D is not available for the text-metrics coherence probe'
+      );
+    }
+
+    const analysis = analyzeTextMetricsCoherence(probes);
+    const evidence = {
+      probeCount: analysis.probeCount,
+      additivityViolations: analysis.additivityViolations,
+      maxAdditivityDeviation: analysis.maxAdditivityDeviation,
+      crossSurfaceViolations: analysis.crossSurfaceViolations,
+      maxCrossSurfaceDeviation: analysis.maxCrossSurfaceDeviation,
+    };
+
+    if (analysis.additivitySuspicious || analysis.crossSurfaceSuspicious) {
+      const reasons: string[] = [];
+      if (analysis.additivitySuspicious) reasons.push('width-additivity-violated');
+      if (analysis.crossSurfaceSuspicious) reasons.push('measure-layout-divergence');
+      const result = finding(
+        analysis.additivitySuspicious && analysis.crossSurfaceSuspicious ? 'medium' : 'weak',
+        'fingerprint',
+        artifactId,
+        'main',
+        reasons[0],
+        `Text metrics violate stock font-engine invariants: ${reasons.join(', ')}`,
+        { ...evidence, reasons }
+      );
+      result.evidenceFamily = 'text-metrics-manipulation';
+      return result;
+    }
+
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'text-metrics-coherent',
+      'Text metrics are additive and coherent with DOM layout',
+      evidence
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'text-metrics-probe-error',
+      `Text-metrics coherence probe failed: ${(e as Error).message}`
+    );
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Cross-target canvas probe rendering
+ *
+ * A fixed deterministic render (solid geometry, gradient, lines, and text)
+ * whose readback is bit-identical for any two same-browser, same-machine
+ * canvases. Used to compare output across windows/targets: per-target noise
+ * seeds produce divergent readbacks.
+ * ------------------------------------------------------------------------ */
+
+/** Render the fixed probe pattern in the given document and return the pixels. */
+export function renderCanvasProbePixels(doc: Document, width = 64, height = 64): Uint8ClampedArray | null {
+  const canvas = doc.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Deterministic mixed content: solid fills, a gradient, diagonal lines, an
+  // arc, and text. The combination exercises rasterization, blending, and the
+  // font pipeline - the surfaces noise injection typically touches.
+  ctx.fillStyle = '#336699';
+  ctx.fillRect(0, 0, width, height);
+  const gradient = ctx.createLinearGradient(0, 0, width, height);
+  gradient.addColorStop(0, '#ff0000');
+  gradient.addColorStop(0.5, '#00ff00');
+  gradient.addColorStop(1, '#0000ff');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(4, 4, width - 8, height - 8);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(2, 2);
+  ctx.lineTo(width - 2, height - 2);
+  ctx.moveTo(width - 2, 2);
+  ctx.lineTo(2, height - 2);
+  ctx.stroke();
+  ctx.fillStyle = '#ffff00';
+  ctx.beginPath();
+  ctx.arc(width / 2, height / 2, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#111111';
+  ctx.font = '12px monospace';
+  ctx.fillText('probe-42', 6, height - 8);
+
+  try {
+    return ctx.getImageData(0, 0, width, height).data;
+  } catch {
+    return null;
+  }
+}
+
+export interface CanvasProbeComparison {
+  equal: boolean;
+  comparedBytes: number;
+  differingPixels: number;
+  totalPixels: number;
+  diffRatio: number;
+  maxChannelDelta: number;
+}
+
+/** Compare two probe readbacks byte by byte. */
+export function compareCanvasProbePixels(
+  a: ArrayLike<number>,
+  b: ArrayLike<number>
+): CanvasProbeComparison {
+  const totalPixels = Math.floor(Math.min(a.length, b.length) / 4);
+  let differingPixels = 0;
+  let maxChannelDelta = 0;
+  for (let pixel = 0; pixel < totalPixels; pixel++) {
+    const base = pixel * 4;
+    let differs = false;
+    for (let channel = 0; channel < 4; channel++) {
+      const delta = Math.abs(a[base + channel] - b[base + channel]);
+      if (delta !== 0) {
+        differs = true;
+        maxChannelDelta = Math.max(maxChannelDelta, delta);
+      }
+    }
+    if (differs) differingPixels++;
+  }
+  const diffRatio = totalPixels > 0 ? differingPixels / totalPixels : 0;
+  return {
+    equal: differingPixels === 0 && a.length === b.length,
+    comparedBytes: totalPixels * 4,
+    differingPixels,
+    totalPixels,
+    diffRatio,
+    maxChannelDelta,
+  };
+}

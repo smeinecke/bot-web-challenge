@@ -137,6 +137,9 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasCDPMouseLeak:
     'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control. In self-identifying Brave with active screen-farbling geometry, coordinate equality is treated as nondiscriminative because Brave intentionally rewrites window and pointer screen coordinates.',
 
+  hasTextMetricsIncoherence:
+    'Checks two stock font-engine invariants: measureText width additivity (width(A+B) equals width(A)+width(B), exact in stock engines) and cross-surface coherence between canvas measureText and DOM layout width for long probe strings. Content-keyed noise breaks additivity; constant-factor noise applied only to the measurement path scales with string length while natural divergence stays constant. Requires corroboration across independent probes.',
+
   hasWebGLContextAttributeIncoherence:
     'Requests a WebGL context with alpha:false, clears with zero alpha, and compares the readback alpha channel against the alpha attribute reported by getContextAttributes(). Conformant browsers always report the actual drawing buffer state; profile-driven spoofing that overrides only the reported attributes (e.g. BotBrowser contextAttributes profiles) decouples report from behavior and is reported as medium.',
 
@@ -153,7 +156,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Measures a row of integer-width sibling elements at a fractional container position. Real layout is internally coherent: sibling positions differ by exactly their widths regardless of zoom or DPR. Independent per-position geometry noise breaks those exact offsets, which is reported as medium.',
 
   hasPopupGeometryIncoherence:
-    'Opens a small probe popup and compares its geometry surfaces with the main window, then closes it immediately. CDP viewport emulation is per-target and never reaches new targets, so unpatched automation exposes contradictions: avail exceeding screen, popup screen dimensions differing from the main window, ignored size features resolving to the 800x600 headless default, or inconsistent browser-chrome deductions. Popup blockers make the probe N/A, not a pass.',
+    'Opens a small probe popup and compares its geometry surfaces with the main window, then closes it immediately. CDP viewport emulation is per-target and never reaches new targets, so unpatched automation exposes contradictions: avail exceeding screen, popup screen dimensions differing from the main window, ignored size features resolving to the 800x600 headless default, or inconsistent browser-chrome deductions. It also compares a fixed canvas render between main and popup: stock browsers produce identical output in every window, while per-target noise seeds diverge. Popup blockers make the probe N/A, not a pass.',
 
   hasCoalescedFabricationIssue:
     'Analyzes getCoalescedEvents batch shapes during mouse movement. Documented fabrication uses uniform 3-5 batch sizes, sub-event positions interpolated exactly along the movement vector, and timestamps spread across the prior 16ms frame window. Real input has polling-rate quantization, natural path curvature, and speed variance. All three signatures must corroborate across the stream before a weak finding is reported.',

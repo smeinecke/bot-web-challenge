@@ -194,3 +194,98 @@ describe('sibling layout coherence analysis', () => {
     expect(analysis.suspicious).toBe(false);
   });
 });
+
+describe('text metrics coherence analysis', () => {
+  it('accepts coherent stock-like probe values', async () => {
+    const { analyzeTextMetricsCoherence } = await import('./output-noise-checks');
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      const measured = 700 + i * 13.7;
+      probes.push({
+        measured,
+        doubled: 2 * measured + 0.0005,
+        laidOut: measured + 0.008,
+      });
+    }
+    const analysis = analyzeTextMetricsCoherence(probes);
+    expect(analysis.additivitySuspicious).toBe(false);
+    expect(analysis.crossSurfaceSuspicious).toBe(false);
+  });
+
+  it('detects content-keyed noise through broken additivity', async () => {
+    const { analyzeTextMetricsCoherence } = await import('./output-noise-checks');
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      const measured = 700 + i * 13.7;
+      probes.push({
+        measured,
+        // Content-keyed noise: the doubled string gets an independent adjustment.
+        doubled: 2 * measured + ((i * 7919) % 100) / 100 * 0.4 + 0.05,
+        laidOut: measured + 0.008,
+      });
+    }
+    const analysis = analyzeTextMetricsCoherence(probes);
+    expect(analysis.additivityViolations).toBeGreaterThanOrEqual(2);
+    expect(analysis.additivitySuspicious).toBe(true);
+  });
+
+  it('detects constant-factor measurement noise through layout divergence', async () => {
+    const { analyzeTextMetricsCoherence } = await import('./output-noise-checks');
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      const natural = 700 + i * 13.7;
+      // Constant-factor scaling noise applied only to measureText.
+      const measured = natural * 1.005;
+      probes.push({
+        measured,
+        doubled: 2 * measured,
+        laidOut: natural,
+      });
+    }
+    const analysis = analyzeTextMetricsCoherence(probes);
+    expect(analysis.additivitySuspicious).toBe(false);
+    expect(analysis.crossSurfaceViolations).toBeGreaterThanOrEqual(2);
+    expect(analysis.crossSurfaceSuspicious).toBe(true);
+  });
+
+  it('tolerates isolated single-probe divergence', async () => {
+    const { analyzeTextMetricsCoherence } = await import('./output-noise-checks');
+    const probes = [];
+    for (let i = 0; i < 8; i++) {
+      const measured = 700 + i * 13.7;
+      probes.push({
+        measured,
+        doubled: 2 * measured,
+        laidOut: measured + (i === 3 ? 0.9 : 0.008),
+      });
+    }
+    const analysis = analyzeTextMetricsCoherence(probes);
+    expect(analysis.crossSurfaceViolations).toBe(1);
+    expect(analysis.crossSurfaceSuspicious).toBe(false);
+  });
+});
+
+describe('canvas probe comparison', () => {
+  it('reports equality for identical readbacks', async () => {
+    const { compareCanvasProbePixels } = await import('./output-noise-checks');
+    const a = new Uint8ClampedArray(64 * 64 * 4).fill(128);
+    const b = new Uint8ClampedArray(64 * 64 * 4).fill(128);
+    const cmp = compareCanvasProbePixels(a, b);
+    expect(cmp.equal).toBe(true);
+    expect(cmp.diffRatio).toBe(0);
+  });
+
+  it('measures broadband divergence ratio', async () => {
+    const { compareCanvasProbePixels } = await import('./output-noise-checks');
+    const a = new Uint8ClampedArray(64 * 64 * 4).fill(128);
+    const b = new Uint8ClampedArray(64 * 64 * 4).fill(128);
+    // Noise one channel of every fourth pixel by 1.
+    for (let pixel = 0; pixel < 64 * 64; pixel += 4) {
+      b[pixel * 4] = 129;
+    }
+    const cmp = compareCanvasProbePixels(a, b);
+    expect(cmp.equal).toBe(false);
+    expect(cmp.diffRatio).toBeCloseTo(0.25, 5);
+    expect(cmp.maxChannelDelta).toBe(1);
+  });
+});
