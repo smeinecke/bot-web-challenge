@@ -24,6 +24,10 @@ npm run build
   WebKit). Run it after changes to browser-dependent detectors or scoring. Use
   `test:browser:chromium` for a faster smoke pass. If browser binaries are
   missing, run `npx playwright install chromium firefox webkit` once.
+- Do not chain verification commands through pipes before `&&` (e.g.
+  `npm run typecheck 2>&1 | tail -2 && npm run test`): the pipe's exit status
+  is the last command's, so a failing typecheck is masked. Run each step
+  separately or check `${PIPESTATUS[0]}`.
 
 ## Key Architecture
 
