@@ -1829,3 +1829,163 @@ export async function checkAudioPassthroughNoise(): Promise<DetectionResult> {
     );
   }
 }
+
+/* --------------------------------------------------------------------------
+ * Cross-realm canvas output consistency
+ *
+ * The deterministic probe render is bit-identical between main-thread canvas
+ * and worker OffscreenCanvas in stock browsers: same engine, same rasterizer,
+ * same font pipeline. Per-realm noise implementations historically fail this -
+ * ovobrowser documents main/worker canvas noise misalignment in its 138 kernel
+ * (fixed only in 144/150), and older reference kernels share the gap.
+ * ------------------------------------------------------------------------ */
+
+const WORKER_PROBE_SOURCE = `
+self.onmessage = function (e) {
+  try {
+    const width = 64, height = 64;
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) { self.postMessage({ error: 'no-2d' }); return; }
+    ctx.fillStyle = '#336699';
+    ctx.fillRect(0, 0, width, height);
+    const gradient = ctx.createLinearGradient(0, 0, width, height);
+    gradient.addColorStop(0, '#ff0000');
+    gradient.addColorStop(0.5, '#00ff00');
+    gradient.addColorStop(1, '#0000ff');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(4, 4, width - 8, height - 8);
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(2, 2);
+    ctx.lineTo(width - 2, height - 2);
+    ctx.moveTo(width - 2, 2);
+    ctx.lineTo(2, height - 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffff00';
+    ctx.beginPath();
+    ctx.arc(width / 2, height / 2, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111111';
+    ctx.font = '12px monospace';
+    ctx.fillText('probe-42', 6, height - 8);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    self.postMessage({ pixels: pixels.buffer }, [pixels.buffer]);
+  } catch (err) {
+    self.postMessage({ error: String((err && err.message) || err) });
+  }
+};
+`;
+
+function renderWorkerProbePixels(timeoutMs = 2500): Promise<{ pixels?: Uint8ClampedArray; error?: string }> {
+  return new Promise(resolve => {
+    let worker: Worker;
+    try {
+      const blob = new Blob([WORKER_PROBE_SOURCE], { type: 'application/javascript' });
+      worker = new Worker(URL.createObjectURL(blob));
+    } catch (e) {
+      resolve({ error: `worker-create-failed: ${(e as Error).message}` });
+      return;
+    }
+    const timer = setTimeout(() => {
+      worker.terminate();
+      resolve({ error: 'worker-timeout' });
+    }, timeoutMs);
+    worker.onmessage = (e: MessageEvent) => {
+      clearTimeout(timer);
+      worker.terminate();
+      const data = e.data as { pixels?: ArrayBuffer; error?: string };
+      if (data.error) {
+        resolve({ error: data.error });
+      } else if (data.pixels) {
+        resolve({ pixels: new Uint8ClampedArray(data.pixels) });
+      } else {
+        resolve({ error: 'worker-empty-response' });
+      }
+    };
+    worker.onerror = (e) => {
+      clearTimeout(timer);
+      worker.terminate();
+      resolve({ error: `worker-error: ${e.message || 'unknown'}` });
+    };
+    worker.postMessage({});
+  });
+}
+
+/** Compare the deterministic canvas probe between main thread and worker. */
+export async function checkCrossRealmCanvasConsistency(): Promise<DetectionResult> {
+  const artifactId = 'canvas:cross-realm-consistency';
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') {
+    return notApplicable(
+      'fingerprint',
+      artifactId,
+      'main',
+      'offscreen-canvas-missing',
+      'Worker or OffscreenCanvas is not available for the cross-realm canvas probe'
+    );
+  }
+
+  try {
+    const mainPixels = renderCanvasProbePixels(document);
+    if (!mainPixels) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'canvas-2d-missing',
+        'Canvas 2D is not available in the main realm for the cross-realm probe'
+      );
+    }
+
+    const workerResult = await renderWorkerProbePixels();
+    if (!workerResult.pixels) {
+      return inconclusive(
+        'fingerprint',
+        artifactId,
+        'main',
+        'worker-probe-failed',
+        `Worker canvas probe could not complete: ${workerResult.error ?? 'unknown'}`
+      );
+    }
+
+    const comparison = compareCanvasProbePixels(mainPixels, workerResult.pixels);
+    const evidence = {
+      equal: comparison.equal,
+      differingPixels: comparison.differingPixels,
+      totalPixels: comparison.totalPixels,
+      diffRatio: comparison.diffRatio,
+      maxChannelDelta: comparison.maxChannelDelta,
+    };
+
+    if (!comparison.equal) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'worker-canvas-output-differs',
+        'Identical canvas content renders differently in main thread versus worker - per-realm noise inconsistency',
+        evidence
+      );
+      result.evidenceFamily = 'canvas-output-manipulation';
+      return result;
+    }
+
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'cross-realm-canvas-identical',
+      'Canvas rendering output is bit-identical between main thread and worker'
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'cross-realm-canvas-probe-error',
+      `Cross-realm canvas probe failed: ${(e as Error).message}`
+    );
+  }
+}

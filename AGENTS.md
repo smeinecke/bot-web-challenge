@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (60 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (61 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 60 static detectors and 9 interaction detectors.
+The registry currently contains 61 static detectors and 9 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -122,6 +122,8 @@ duplicated. Names below are registry detector IDs.
   `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`,
   `hasWebGLAvailabilityIssue`, `hasWebGLContextAttributeIncoherence`,
   `hasAudioConstantDCNoise`, `hasTextMetricsIncoherence`,
+  `hasCanvasTranslationIncoherence`, `hasCanvasRedrawDependence`,
+  `hasAudioPassthroughNoise`, `hasCrossRealmCanvasInconsistency`,
   `hasSharpEdgeReadbackNoise`, `hasSiblingLayoutIncoherence`,
   `hasCanvasTranslationIncoherence`, `hasCanvasRedrawDependence`,
   `hasAudioPassthroughNoise`: WebGL vendor/renderer inconsistencies and very low
@@ -134,7 +136,9 @@ duplicated. Names below are registry detector IDs.
   attribute reports contradicting actual drawing buffer behavior (profile-driven
   attribute spoofing); font-metrics additivity violations and measureText/layout
   divergence on long probe strings (content-keyed or constant-factor text noise);
-  deviating samples
+  rasterization translation invariance, redraw-history independence, bit-exact
+  audio passthrough, and main-thread versus worker canvas output consistency
+  (per-realm noise misalignment in older stealth kernels); deviating samples
   in constant nonzero DC audio renders; edge-confined deviations in exact
   sharp-edge two-tone canvas/WebGL readbacks; position-keyed geometry noise
   breaking exact sibling layout offsets; position-keyed canvas noise breaking
@@ -207,6 +211,37 @@ documented Brave farbling. Coordinate evidence additionally requires the small
 farbling, so shields-down Chromium geometry is still evaluated normally. This is a
 narrow false-positive control, not a general Brave allowlist: all unrelated automation,
 runtime-integrity, timing, and interaction checks still run normally.
+
+## The Exactness/Invariance Frontier (noise-design constraints)
+
+The output-noise probe suite encodes the universal stock-browser properties a
+single-machine observer can exploit. They define what readback noise can ever
+survive, independent of implementation:
+
+- **Audio is permanently closed.** Direct buffer-source rendering is bit-exact
+  on every engine (validated across Chromium/Firefox/WebKit). Digital pipelines
+  have no analog stage and no hardware variance, so ANY deviation on ANY
+  content - constant or not - is positive proof of manipulation
+  (`hasAudioPassthroughNoise`). There is no natural variance to hide in.
+- **Geometry is closed for practical purposes.** Internal layout coherence
+  (sibling offsets fixed exactly by widths) plus external frame coherence mean
+  position noise must break one or the other; coherent whole-frame shifts are
+  uniform-shift detectable.
+- **Exact canvas content is closed**: solid fills, digital silence, sharp
+  two-tone edges - deviations are exactness violations.
+- **Position-keyed noise is closed**: identical integer-positioned content
+  rasterizes bit-identically at every offset, so position-dependence is proof
+  of injection (`hasCanvasTranslationIncoherence`). Noise must key on content
+  alone.
+- **Redraw-metered noise is closed**: readbacks may depend only on the current
+  bitmap, never on draw history (`hasCanvasRedrawDependence`).
+
+The surviving design space - if any - is complex textured canvas/WebGL pixels
+with noise keyed purely on content, deterministic across repeated reads, and
+sparse enough to plausibly resemble rasterization variance. Known future probe
+generations against even that: cross-readback-path consistency (`getImageData`
+vs `toDataURL` vs `drawImage` re-upload must agree on one bitmap) and
+noise-structure analysis (bit-flip signatures vs hardware-variance structure).
 
 ## Evidence Families and Scoring Independence
 

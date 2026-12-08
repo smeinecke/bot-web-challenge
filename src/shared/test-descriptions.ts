@@ -137,6 +137,9 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasCDPMouseLeak:
     'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control. In self-identifying Brave with active screen-farbling geometry, coordinate equality is treated as nondiscriminative because Brave intentionally rewrites window and pointer screen coordinates.',
 
+  hasCrossRealmCanvasInconsistency:
+    'Renders a fixed deterministic canvas scene in both the main thread and a worker OffscreenCanvas and compares byte-for-byte. Stock browsers produce bit-identical output across realms; per-realm noise implementations (e.g. ovobrowser 138 kernel, older reference kernels) diverge. Worker failures are inconclusive, not a pass.',
+
   hasTextMetricsIncoherence:
     'Checks two stock font-engine invariants: measureText width additivity (width(A+B) equals width(A)+width(B), exact in stock engines) and cross-surface coherence between canvas measureText and DOM layout width for long probe strings. Content-keyed noise breaks additivity; constant-factor noise applied only to the measurement path scales with string length while natural divergence stays constant. Requires corroboration across independent probes.',
 

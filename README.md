@@ -39,7 +39,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 ### Pages
 
 - **`index.html`** - Landing page linking to all three modes
-- **`static.html`** - Static fingerprinting tests (60 bot detection signals)
+- **`static.html`** - Static fingerprinting tests (61 bot detection signals)
 - **`interactions.html`** - Interaction-based tests (mouse, typing, timing analysis)
 - **`challenge.html`** - Adversarial mode: randomized, nonce-bound detector subset; only the fused risk/coverage summary is disclosed
 
