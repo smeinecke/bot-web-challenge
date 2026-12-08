@@ -5,7 +5,7 @@
  * support (adapter info shape, fallback markers, etc.) can be adjusted without
  * touching the rest of the detection pipeline.
  */
-import { finding, inconclusive, notApplicable, type DetectionResult } from './detector-types';
+import { finding, inconclusive, notApplicable, pass, type DetectionResult } from './detector-types';
 
 const SOFTWARE_RENDERERS = ['SwiftShader', 'llvmpipe', 'software', 'Google SwiftShader'];
 
@@ -425,6 +425,97 @@ export function checkWebGLAvailability(): DetectionResult {
       'main',
       'webgl-availability-probe-error',
       `WebGL availability probe failed: ${(e as Error).message}`
+    );
+  }
+}
+
+/**
+ * Measure whether the actual WebGL drawing buffer carries an alpha channel,
+ * independent of what getContextAttributes() reports.
+ *
+ * The probe requests alpha:false, clears with zero alpha, and reads back a
+ * pixel. Per the WebGL contract, conformant implementations report the
+ * attributes of the actual drawing buffer: opaque buffers read back alpha 255,
+ * alpha-carrying buffers read back the cleared 0. Profile-driven stealth
+ * patches that override only the reported attributes (e.g. BotBrowser's
+ * webglContext.contextAttributes spoofing) decouple the report from the real
+ * buffer state.
+ */
+export function checkWebGLContextAttributeCoherence(): DetectionResult {
+  const artifactId = 'gpu:webgl-context-attributes-coherence';
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 4;
+    let gl: WebGLRenderingContext | null = null;
+    try {
+      gl = canvas.getContext('webgl', { alpha: false }) as WebGLRenderingContext | null;
+    } catch {
+      gl = null;
+    }
+    if (!gl) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'webgl-missing',
+        'WebGL is not available for the context-attribute coherence probe'
+      );
+    }
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const alphaChannelPresent = pixel[3] !== 255;
+
+    const attrs = gl.getContextAttributes();
+    if (!attrs) {
+      return notApplicable(
+        'fingerprint',
+        artifactId,
+        'main',
+        'context-attributes-unavailable',
+        'WebGL context attributes are not exposed for comparison'
+      );
+    }
+
+    const evidence = {
+      requestedAlpha: false,
+      reportedAlpha: attrs.alpha,
+      readbackAlpha: pixel[3],
+      alphaChannelPresent,
+    };
+
+    if (attrs.alpha !== alphaChannelPresent) {
+      const result = finding(
+        'medium',
+        'fingerprint',
+        artifactId,
+        'main',
+        'reported-alpha-contradicts-buffer',
+        'WebGL getContextAttributes() alpha claim contradicts the actual drawing buffer - conformant browsers always report the real buffer state',
+        evidence
+      );
+      result.evidenceFamily = 'webgl-adapter-manipulation';
+      return result;
+    }
+
+    return pass(
+      'fingerprint',
+      artifactId,
+      'main',
+      'context-attributes-coherent',
+      'WebGL context attribute report matches the actual drawing buffer',
+      evidence
+    );
+  } catch (e) {
+    return inconclusive(
+      'fingerprint',
+      artifactId,
+      'main',
+      'webgl-context-attributes-probe-error',
+      `WebGL context-attribute coherence probe failed: ${(e as Error).message}`
     );
   }
 }

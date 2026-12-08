@@ -1044,6 +1044,18 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     unsupportedPolicy: 'pass',
   },
   {
+    id: 'hasWebGLContextAttributeIncoherence',
+    artifactId: 'gpu:webgl-context-attributes-coherence',
+    category: 'fingerprint',
+    evidenceFamily: 'webgl-adapter-manipulation',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'WebGL context attribute report versus actual drawing buffer coherence',
+    defaultSeverity: 'medium',
+    run: () => gpuCoherence.checkWebGLContextAttributeCoherence(),
+  },
+  {
     id: 'hasCanvasSolidFillNoise',
     artifactId: 'canvas:solid-fill-readback-noise',
     category: 'fingerprint',

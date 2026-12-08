@@ -137,6 +137,9 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasCDPMouseLeak:
     'Inspects mouse-move screen coordinates. In CDP-automated Chrome, screenX/Y often equal clientX/Y even when the window has a non-zero screen offset. A high ratio of these events indicates CDP control. In self-identifying Brave with active screen-farbling geometry, coordinate equality is treated as nondiscriminative because Brave intentionally rewrites window and pointer screen coordinates.',
 
+  hasWebGLContextAttributeIncoherence:
+    'Requests a WebGL context with alpha:false, clears with zero alpha, and compares the readback alpha channel against the alpha attribute reported by getContextAttributes(). Conformant browsers always report the actual drawing buffer state; profile-driven spoofing that overrides only the reported attributes (e.g. BotBrowser contextAttributes profiles) decouples report from behavior and is reported as medium.',
+
   hasWebGLAvailabilityIssue:
     'Probes whether any WebGL or WebGL2 context can be created at all. Real desktop browsers always expose some WebGL backend - hardware GL, ANGLE, or a software fallback such as SwiftShader. Complete absence on a desktop-class browser identity matches headless Chromium launched without software-GL fallback flags and is reported as medium (weak on mobile UAs).',
 

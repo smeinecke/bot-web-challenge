@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (55 static + 8 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (56 static + 8 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 55 static detectors and 8 interaction detectors.
+The registry currently contains 56 static detectors and 8 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -115,14 +115,17 @@ duplicated. Names below are registry detector IDs.
   `hasAudioFingerprintIssue`, `hasCanvasSolidFillNoise`, `hasAudioSilenceNoise`,
   `hasGeometryReadbackNoise`, `hasWebGLWebGPUCoherence`,
   `hasWebGLContextCoherence`, `hasWebGLShaderBackendIncoherence`,
-  `hasWebGLAvailabilityIssue`, `hasAudioConstantDCNoise`,
+  `hasWebGLAvailabilityIssue`, `hasWebGLContextAttributeIncoherence`,
+  `hasAudioConstantDCNoise`,
   `hasSharpEdgeReadbackNoise`, `hasSiblingLayoutIncoherence`: WebGL vendor/renderer inconsistencies and very low
   GPU limits; blocked/malformed canvas output and non-deterministic canvas
   `toDataURL`/`getImageData` reads; silent audio and non-deterministic repeated
   offline-audio renders; deterministic solid-fill/digital-silence noise;
   uniform subpixel geometry shifts; WebGL vs WebGPU, WebGL1 vs WebGL2, and
   claimed-D3D11 shader-backend coherence; complete absence of WebGL context
-  creation on a desktop-class browser (headless server shape); deviating samples
+  creation on a desktop-class browser (headless server shape); WebGL context
+  attribute reports contradicting actual drawing buffer behavior (profile-driven
+  attribute spoofing); deviating samples
   in constant nonzero DC audio renders; edge-confined deviations in exact
   sharp-edge two-tone canvas/WebGL readbacks; and position-keyed geometry noise
   breaking exact sibling layout offsets.
