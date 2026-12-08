@@ -8,6 +8,7 @@
  */
 import { finding, inconclusive, notApplicable, pass, type DetectionResult } from './detector-types';
 import { REALM_PROBE_TIMEOUT_MS } from './probe-budgets';
+import { isFirefoxRfpScreenShape } from './privacy-browser';
 
 export type RealmContext =
   | 'main'
@@ -699,9 +700,17 @@ export function crossRealmMismatchesToFindings(result: CrossRealmConsistencyResu
     );
   }
 
+  // Firefox resistFingerprinting reports each document's own inner size as
+  // its screen dimensions, so per-realm divergence in screen.width/height is
+  // correct privacy-browser behavior rather than manipulation evidence.
+  const rfpScreenShape = isFirefoxRfpScreenShape();
+  const mismatchesInput = rfpScreenShape
+    ? result.mismatches.filter(m => m.probe.id !== 'screen:width' && m.probe.id !== 'screen:height')
+    : result.mismatches;
+
   const mismatchProbeIds = new Set<string>();
   const mismatchesByProbe = new Map<string, Mismatch[]>();
-  for (const m of result.mismatches) {
+  for (const m of mismatchesInput) {
     mismatchProbeIds.add(m.probe.id);
     const list = mismatchesByProbe.get(m.probe.id) ?? [];
     list.push(m);

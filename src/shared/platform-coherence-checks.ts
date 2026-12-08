@@ -14,7 +14,7 @@ import {
   pass,
   type DetectionResult,
 } from './detector-types';
-import { isBravePrivacyBrowser } from './privacy-browser';
+import { isBravePrivacyBrowser, isFirefoxRfpScreenShape } from './privacy-browser';
 import { compareCanvasProbePixels, renderCanvasProbePixels } from './output-noise-checks';
 
 function isMobileUA(ua: string): boolean {
@@ -537,7 +537,13 @@ export function analyzePopupGeometryCoherence(
     escalate('medium');
   }
 
-  if (popup.screenWidth !== main.screenWidth || popup.screenHeight !== main.screenHeight) {
+  // Firefox resistFingerprinting reports each window's own inner size as its
+  // screen dimensions, so a popup legitimately sees a different "screen" than
+  // the main window there - per-window divergence is not manipulation.
+  if (
+    (popup.screenWidth !== main.screenWidth || popup.screenHeight !== main.screenHeight) &&
+    !isFirefoxRfpScreenShape()
+  ) {
     reasons.push('popup-screen-dimensions-differ');
     escalate('weak');
     notes.mainScreen = `${main.screenWidth}x${main.screenHeight}`;

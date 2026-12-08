@@ -257,7 +257,11 @@ suite (harnesses in `/tmp` are ephemeral; rebuild from the project history):
 Stock privacy protections are not automation evidence. When Brave identifies
 itself through `navigator.brave.isBrave` or a Brave client-hints brand, unit-delta
 canvas readback noise, screen/media-geometry disagreement, and active screen-farbling
-pointer/window coordinate shapes are treated as nondiscriminative because they match
+pointer/window coordinate shapes are treated as nondiscriminative. Firefox
+resistFingerprinting reports each document's own inner size as its screen
+dimensions, so per-realm and per-popup screen.width/height divergence is
+nondiscriminative when the RFP shape (screen exactly equal to inner window
+dimensions in a Firefox-engine browser) is present because they match
 documented Brave farbling. Coordinate evidence additionally requires the small
 0-8 window-position and outer/inner-delta geometry produced by active Brave screen
 farbling, so shields-down Chromium geometry is still evaluated normally. This is a

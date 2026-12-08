@@ -39,3 +39,26 @@ export function hasBraveScreenFarblingGeometry(): boolean {
   const heightDelta = window.outerHeight - window.innerHeight;
   return [windowX, windowY, widthDelta, heightDelta].every(isSmallFarblingValue);
 }
+
+/**
+ * Whether the environment matches Firefox resistFingerprinting screen spoofing.
+ * With RFP active, screen dimensions are not the physical monitor size but each
+ * document's own inner window size - so the main window, probe iframes, workers,
+ * and popups legitimately observe DIFFERENT screen dimensions. The shape
+ * signature is exact equality between screen dimensions and the main window's
+ * inner dimensions in a Firefox-engine browser (no userAgentData), which real
+ * non-RFP windows essentially never produce because browser chrome always takes
+ * space. Non-RFP Firefox reports the physical screen size in every realm, so
+ * realm divergence still convicts there.
+ */
+export function isFirefoxRfpScreenShape(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if ((navigator as { userAgentData?: unknown }).userAgentData) return false;
+  if (!/Firefox\/|Gecko\/\d+/.test(navigator.userAgent)) return false;
+  return (
+    window.screen.width === window.innerWidth &&
+    window.screen.height === window.innerHeight &&
+    window.innerWidth > 0 &&
+    window.innerHeight > 0
+  );
+}
