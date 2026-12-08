@@ -566,14 +566,18 @@ export function analyzePopupGeometryCoherence(
   const popupChromeY = popup.outerHeight - popup.innerHeight;
   notes.mainBrowserChromeY = mainChromeY;
   notes.popupBrowserChromeY = popupChromeY;
-  // Popup windows can legitimately lack a bookmark bar (~24-28px), so only a
-  // large deduction mismatch is evidence: the CDP-override shape forces the
-  // main window deduction toward zero while the popup keeps the natural
-  // headless deduction (~143px) or vice versa.
+  // Real popups legitimately have much less chrome than full windows - a
+  // stripped popup shows only a title bar (~25-40px) while the main window
+  // carries title + tab strip + toolbar (~100-150px) - so a mere deduction
+  // difference is not evidence. The CDP-override shape is different: the
+  // overridden target renders as if chromeless (deduction near zero, which no
+  // real windowed browser produces) while the other target keeps its natural
+  // deduction. Only that asymmetric near-zero shape is evidence.
   if (
     mainChromeY >= 0 &&
     popupChromeY >= 0 &&
-    Math.abs(mainChromeY - popupChromeY) >= 60
+    Math.min(mainChromeY, popupChromeY) < 20 &&
+    Math.max(mainChromeY, popupChromeY) >= 60
   ) {
     reasons.push('popup-chrome-deduction-mismatch');
     escalate('weak');

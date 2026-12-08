@@ -173,6 +173,17 @@ describe('popup geometry coherence analysis', () => {
     expect(result.reasons).toContain('popup-chrome-deduction-mismatch');
   });
 
+  it('does not flag a full window versus a stripped real popup deduction', async () => {
+    const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
+    // Live-report regression: stock Chrome full window (129px of chrome) versus
+    // a stripped real popup (35px title-bar-only chrome). Both are positive
+    // real window-manager chrome values - only near-zero shapes are evidence.
+    const main = { ...base, innerHeight: 1092, outerHeight: 1221 };
+    const popup = { ...base, innerWidth: 420, innerHeight: 319, outerWidth: 420, outerHeight: 354 };
+    const result = analyzePopupGeometryCoherence(main, popup, { width: 420, height: 320 });
+    expect(result.reasons).not.toContain('popup-chrome-deduction-mismatch');
+  });
+
   it('tolerates small deduction differences like bookmark-bar variance', async () => {
     const { analyzePopupGeometryCoherence } = await import('./platform-coherence-checks');
     const popup = { ...base, innerWidth: 420, innerHeight: 261, outerWidth: 420, outerHeight: 320 };
