@@ -200,6 +200,39 @@ duplicated. Names below are registry detector IDs.
   gamepad inventory.
 - Persistent cross-session or cross-page identity comparisons.
 
+## Validated Adversary Testing
+
+Empirical results from live testing of stealth browsers/scrapers against the
+suite (harnesses in `/tmp` are ephemeral; rebuild from the project history):
+
+- **BotBrowser v149** (Chromium kernel, dockerized): verdict `bot` via 6+
+  independent evidence categories - client-hints stripping (main-realm empty
+  brands/platform while workers still see populated hints), cross-realm
+  locale/timezone mismatch, rAF timestamps ~600ms in the future, popup
+  cross-target geometry, headless environment shape, CDP input fidelity.
+  Demo profiles apply no output noise; premium noise untested.
+- **trawl/Camoufox v158** (Firefox kernel, Juggler automation):
+  - Identity-match mode (Linux profile on Linux host): complete static
+    evasion - nothing is spoofed, so no contradiction exists to catch.
+    `navigator.webdriver` is removed at C++ level even under automation.
+    This is a genuine ceiling for static fingerprinting, not a coverage gap.
+  - Identity-mismatch mode (Windows/macOS profile on Linux host): verdict
+    `suspicious` (score ~10) - RFP-mode canvas noise fires
+    nonDeterministicCanvas, solid-fill, sharp-edge, redraw-history, and
+    cross-realm canvas detectors. Capped at suspicious because the shape is
+    shared with legitimate Tor/LibreWolf users (privacy-browser collision).
+  - Interaction layer: Juggler-synthesized input shows the same
+    `rapid-moves-never-coalesced` fidelity artifact as CDP input - the
+    detector generalizes across both automation protocols.
+  - Operational trap: Camoufox isolates automation scripts in a separate
+    compartment - page `window` expandos (e.g. `lastStaticScoring`) are
+    invisible to Playwright `evaluate`. Scoring completes fine; extract
+    results from the rendered DOM or the JSON-output `<pre>` instead.
+- **Dead ends checked** (do not implement): `navigator.buildID` frozen at
+  `20181001000000` is stock Firefox behavior, not an RFP artifact;
+  `-moz-osx-font-smoothing` and Arial/Helvetica metric comparisons are
+  FP-risky without real-device controls.
+
 ## Privacy-Browser False-Positive Policy
 
 Stock privacy protections are not automation evidence. When Brave identifies
