@@ -57,6 +57,9 @@ export interface TrackingState {
   outOfOrderTrustedInputTimestamps: number;
   lastTrustedPointerMoveTimestamp: number | null;
   lastTrustedKeydownTimestamp: number | null;
+  windowBlurCount: number;
+  blursWithFocusRetained: number;
+  blursWithFocusLost: number;
   hasTrustedInput: boolean;
   hasTrustedFocus: boolean;
   hasTrustedChange: boolean;
@@ -112,6 +115,9 @@ export function createTrackingState(): TrackingState {
     outOfOrderTrustedInputTimestamps: 0,
     lastTrustedPointerMoveTimestamp: null,
     lastTrustedKeydownTimestamp: null,
+    windowBlurCount: 0,
+    blursWithFocusRetained: 0,
+    blursWithFocusLost: 0,
     hasTrustedInput: false,
     hasTrustedFocus: false,
     hasTrustedChange: false,
@@ -418,6 +424,42 @@ export function onFormChange(e: Event): void {
   }
 }
 
+let pendingBlurSample: { focusIntervened: boolean } | null = null;
+
+/**
+ * Stock browsers report document.hasFocus() === false once the window loses
+ * OS-level focus. Active-window emulation (e.g. BotBrowser --bot-always-active)
+ * keeps reporting foreground focus while unfocused. The blur event itself still
+ * fires in patched builds because suppressing it would break page logic, so a
+ * blur with retained focus is the incoherence tell. Sampling is delayed and a
+ * subsequent focus event clears the observation, covering rapid out-and-back
+ * focus cycles that legitimately restore focus.
+ */
+export function onWindowBlur(): void {
+  tracking.windowBlurCount++;
+  if (pendingBlurSample) return;
+  const sample = { focusIntervened: false };
+  pendingBlurSample = sample;
+  setTimeout(() => {
+    if (pendingBlurSample === sample) {
+      if (!sample.focusIntervened) {
+        if (document.hasFocus()) {
+          tracking.blursWithFocusRetained++;
+        } else {
+          tracking.blursWithFocusLost++;
+        }
+      }
+      pendingBlurSample = null;
+    }
+  }, 60);
+}
+
+export function onWindowFocus(): void {
+  if (pendingBlurSample) {
+    pendingBlurSample.focusIntervened = true;
+  }
+}
+
 export function startTracking(): void {
   resetTracking();
   tracking.formStartTime = Date.now();
@@ -431,6 +473,8 @@ export function startTracking(): void {
   document.addEventListener('pointerdown', onPointerDown, { passive: true });
   document.addEventListener('mouseup', onMouseUp, { passive: true });
   document.addEventListener('keydown', onKeyDown, { passive: true });
+  window.addEventListener('blur', onWindowBlur);
+  window.addEventListener('focus', onWindowFocus);
   document.addEventListener('keyup', onKeyUp, { passive: true });
 
   const form = document.getElementById('login-form');
@@ -450,6 +494,8 @@ export function stopTracking(): void {
   document.removeEventListener('pointerdown', onPointerDown);
   document.removeEventListener('mouseup', onMouseUp);
   document.removeEventListener('keydown', onKeyDown);
+  window.removeEventListener('blur', onWindowBlur);
+  window.removeEventListener('focus', onWindowFocus);
   document.removeEventListener('keyup', onKeyUp);
 
   const form = document.getElementById('login-form');
@@ -1126,5 +1172,63 @@ export function analyzeCoalescedFabrication(): DetectionResult {
       frameWindowRatio: Math.round(analysis.frameWindowRatio * 100) / 100,
       signatures: analysis.signatures,
     }
+  );
+}
+
+/**
+ * Detect active-window emulation: window blur events fired during the session
+ * while document.hasFocus() kept reporting foreground focus. Real browsers
+ * always report focus loss once a blur settles; foreground-pinning stealth
+ * patches decouple the two surfaces.
+ */
+export function analyzeFocusCoherence(): DetectionResult {
+  const artifactId = 'focus:blur-coherence';
+
+  if (tracking.windowBlurCount === 0) {
+    return notApplicable(
+      'browser-integrity',
+      artifactId,
+      'interaction',
+      'no-blur-observed',
+      'No window blur occurred during the session, so focus coherence cannot be evaluated'
+    );
+  }
+
+  const evaluated = tracking.blursWithFocusRetained + tracking.blursWithFocusLost;
+  if (evaluated === 0) {
+    return notApplicable(
+      'browser-integrity',
+      artifactId,
+      'interaction',
+      'blurs-unresolved',
+      'Window blur observations were interrupted by rapid refocus cycles'
+    );
+  }
+
+  const evidence = {
+    windowBlurCount: tracking.windowBlurCount,
+    blursWithFocusRetained: tracking.blursWithFocusRetained,
+    blursWithFocusLost: tracking.blursWithFocusLost,
+  };
+
+  if (tracking.blursWithFocusRetained > 0 && tracking.blursWithFocusLost === 0) {
+    return finding(
+      'weak',
+      'browser-integrity',
+      artifactId,
+      'interaction',
+      'focus-retained-across-blur',
+      'Window blur events fired while document.hasFocus() kept reporting foreground focus - consistent with active-window emulation',
+      evidence
+    );
+  }
+
+  return pass(
+    'browser-integrity',
+    artifactId,
+    'interaction',
+    'focus-coherent-with-blur',
+    'Focus state is coherent with observed window blur events',
+    evidence
   );
 }

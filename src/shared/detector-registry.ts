@@ -1308,6 +1308,17 @@ const INTERACTION_REGISTRY: DetectorRegistryEntry[] = [
     run: () => interactionChecks.analyzeCDPInputFidelity(),
   },
   {
+    id: 'hasFocusCoherenceIssue',
+    artifactId: 'focus:blur-coherence',
+    category: 'browser-integrity',
+    context: 'interaction',
+    critical: false,
+    isAsync: false,
+    description: 'Window blur events contradicting retained foreground focus',
+    defaultSeverity: 'weak',
+    run: () => interactionChecks.analyzeFocusCoherence(),
+  },
+  {
     id: 'hasCoalescedFabricationIssue',
     artifactId: 'cdp:coalesced-fabrication',
     category: 'cdp',

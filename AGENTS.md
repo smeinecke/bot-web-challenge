@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (57 static + 8 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (57 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 57 static detectors and 8 interaction detectors.
+The registry currently contains 57 static detectors and 9 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -171,6 +171,11 @@ duplicated. Names below are registry detector IDs.
   uniform 3-5 batch sizes, sub-event positions interpolated exactly along the
   movement vector, and timestamps spread across the prior 16ms frame window -
   corroborated across the stream before a weak finding is reported.
+- `hasFocusCoherenceIssue`: window blur events while document.hasFocus() keeps
+  reporting foreground focus - active-window emulation evidence. Validated in
+  real X11 Chrome: hasFocus() is false at blur in stock browsers while
+  visibilityState correctly stays visible for unfocused-but-onscreen windows.
+  Rapid out-and-back focus cycles are excluded; sessions without blur are N/A.
 
 ### Not currently covered
 

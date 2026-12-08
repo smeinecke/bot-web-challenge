@@ -445,3 +445,43 @@ describe('coalesced fabrication analysis', () => {
     expect(analysis.signatures).not.toContain('uniformBatchSizes3to5');
   });
 });
+
+describe('focus coherence analysis', () => {
+  it('is not applicable without blur observations', async () => {
+    const mod = await import('./interaction-checks');
+    mod.resetTracking();
+    const result = mod.analyzeFocusCoherence();
+    expect(result.status).toBe('not-applicable');
+    expect(result.reason).toBe('no-blur-observed');
+  });
+
+  it('passes when blur events coincide with focus loss', async () => {
+    const mod = await import('./interaction-checks');
+    mod.resetTracking();
+    mod.tracking.windowBlurCount = 2;
+    mod.tracking.blursWithFocusLost = 2;
+    const result = mod.analyzeFocusCoherence();
+    expect(result.status).toBe('passed');
+  });
+
+  it('flags focus retention across every blur as active-window emulation', async () => {
+    const mod = await import('./interaction-checks');
+    mod.resetTracking();
+    mod.tracking.windowBlurCount = 3;
+    mod.tracking.blursWithFocusRetained = 3;
+    const result = mod.analyzeFocusCoherence();
+    expect(result.status).toBe('finding');
+    expect(result.reason).toBe('focus-retained-across-blur');
+    expect(result.severity).toBe('weak');
+  });
+
+  it('does not fire when some blurs correctly lose focus', async () => {
+    const mod = await import('./interaction-checks');
+    mod.resetTracking();
+    mod.tracking.windowBlurCount = 4;
+    mod.tracking.blursWithFocusRetained = 1;
+    mod.tracking.blursWithFocusLost = 3;
+    const result = mod.analyzeFocusCoherence();
+    expect(result.status).toBe('passed');
+  });
+});

@@ -161,6 +161,9 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasCoalescedFabricationIssue:
     'Analyzes getCoalescedEvents batch shapes during mouse movement. Documented fabrication uses uniform 3-5 batch sizes, sub-event positions interpolated exactly along the movement vector, and timestamps spread across the prior 16ms frame window. Real input has polling-rate quantization, natural path curvature, and speed variance. All three signatures must corroborate across the stream before a weak finding is reported.',
 
+  hasFocusCoherenceIssue:
+    'Compares window blur events with document.hasFocus() after the blur settles. Stock browsers always report focus loss once unfocused; active-window emulation (foreground-pinning patches) keeps reporting focus, and the incoherence is evidence. Rapid out-and-back focus cycles are excluded. Sessions without any blur are N/A.',
+
   hasAdvancedBotSignals:
     'Looks for corroborated advanced interaction anomalies: synthetic (untrusted) events, clicks exactly at element center, clicks at (0,0), empty key-event codes, and unnaturally uniform keystroke intervals. Isolated low-weight behavioral noise below the anomaly threshold is not scored.',
 
