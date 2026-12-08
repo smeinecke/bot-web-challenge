@@ -265,7 +265,7 @@ describe('browser checks', () => {
         delete ((navigator as unknown as Record<string, unknown>).webdriver);
       }
       delete (window as Record<string, unknown>).$cdc_asdjflasutopfhvcZLmcfl_;
-    });
+    }, 15000);
   });
 
   describe('standalone browser-integrity evidence', () => {

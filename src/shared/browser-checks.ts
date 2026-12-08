@@ -10,6 +10,7 @@ import {
   type DetectionResult,
   type DetectionSeverity,
 } from './detector-types';
+import { REALM_PROBE_TIMEOUT_MS } from './probe-budgets';
 
 // Bot user agent patterns with confidence levels
 const BOT_UA_PATTERNS = [
@@ -2682,7 +2683,7 @@ export function checkBlobIframeCDP(): Promise<DetectionResult[]> {
 
       timeoutId = setTimeout(() => {
         finish('timeout');
-      }, 2000);
+      }, REALM_PROBE_TIMEOUT_MS);
 
       document.body.appendChild(iframe);
     } catch (e) {

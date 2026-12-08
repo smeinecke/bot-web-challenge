@@ -144,55 +144,49 @@ interface IndependentEvidenceGroup {
 }
 
 /**
- * Collect independent evidence groups. Same-category artifacts are never
- * independent from one another. Explicit evidence families additionally merge
- * correlated observations across category boundaries.
+ * Collect independent evidence groups. Artifacts carrying an explicit evidence
+ * family are grouped by family, because different manipulation pipelines
+ * (canvas noise vs audio noise) require independent implementation effort even
+ * when they surface in the same category - a browser does not accidentally
+ * noise both. Family-less artifacts fall back to grouping by category, since
+ * unannotated evidence within a category may share a root cause.
+ *
+ * False-positive control: canvas-output-manipulation and
+ * geometry-output-manipulation are treated as ONE group, because legitimate
+ * privacy browsers (Brave-style farbling) noise both surfaces together. Audio
+ * output noise has no legitimate explanation in any stock or privacy browser,
+ * so a canvas/geometry group plus an audio group remains decisive.
  */
+const PRIVACY_CORRELATED_FAMILIES = new Set([
+  'canvas-output-manipulation',
+  'geometry-output-manipulation',
+]);
+
+function independenceKey(artifact: DetectionResult): string {
+  const family = artifact.evidenceFamily;
+  if (typeof family === 'string' && family.length > 0) {
+    if (PRIVACY_CORRELATED_FAMILIES.has(family)) {
+      return 'family:privacy-farbling-surfaces';
+    }
+    return `family:${family}`;
+  }
+  return `category:${artifact.category}`;
+}
+
 function collectIndependentEvidenceGroups(scoredArtifacts: DetectionResult[]): IndependentEvidenceGroup[] {
   const artifacts = scoredArtifacts.filter(
     a => a.status === 'finding' && a.severity !== 'info'
   );
-  const parent = artifacts.map((_, i) => i);
 
-  const find = (x: number): number => {
-    if (parent[x] !== x) parent[x] = find(parent[x]);
-    return parent[x];
-  };
-  const union = (a: number, b: number) => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent[rb] = ra;
-  };
-
-  const firstByCategory = new Map<DetectionCategory, number>();
-  const firstByFamily = new Map<string, number>();
-  artifacts.forEach((artifact, index) => {
-    const categoryFirst = firstByCategory.get(artifact.category);
-    if (categoryFirst === undefined) {
-      firstByCategory.set(artifact.category, index);
-    } else {
-      union(index, categoryFirst);
-    }
-
-    if (typeof artifact.evidenceFamily === 'string' && artifact.evidenceFamily.length > 0) {
-      const familyFirst = firstByFamily.get(artifact.evidenceFamily);
-      if (familyFirst === undefined) {
-        firstByFamily.set(artifact.evidenceFamily, index);
-      } else {
-        union(index, familyFirst);
-      }
-    }
-  });
-
-  const byRoot = new Map<number, DetectionResult[]>();
-  artifacts.forEach((artifact, index) => {
-    const root = find(index);
-    const list = byRoot.get(root) ?? [];
+  const byKey = new Map<string, DetectionResult[]>();
+  for (const artifact of artifacts) {
+    const key = independenceKey(artifact);
+    const list = byKey.get(key) ?? [];
     list.push(artifact);
-    byRoot.set(root, list);
-  });
+    byKey.set(key, list);
+  }
 
-  return Array.from(byRoot.entries()).map(([root, groupArtifacts]) => {
+  return Array.from(byKey.entries()).map(([key, groupArtifacts]) => {
     const categories = Array.from(new Set(groupArtifacts.map(a => a.category))).sort();
     const evidenceFamilies = Array.from(
       new Set(groupArtifacts.map(a => a.evidenceFamily).filter((f): f is string => typeof f === 'string' && f.length > 0))
@@ -201,11 +195,9 @@ function collectIndependentEvidenceGroups(scoredArtifacts: DetectionResult[]): I
       (max, a) => severityRank(a.severity) > severityRank(max) ? a.severity : max,
       'info'
     );
-    const label = evidenceFamilies.length > 0
-      ? `family:${evidenceFamilies.join('+')}`
-      : categories[0];
+    const label = key.startsWith('family:') ? key : categories[0];
     return {
-      key: `${root}:${label}`,
+      key,
       label,
       categories,
       evidenceFamilies,

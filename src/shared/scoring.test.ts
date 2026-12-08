@@ -234,6 +234,38 @@ describe('evidence-fusion scoring', () => {
     expect(scoring.summary.verdictRule).toContain('two-independent-medium-categories');
   });
 
+  it('canvas and geometry noise together form one privacy-correlated group and do not convict', () => {
+    const findings = [
+      f({ ...finding('medium', 'fingerprint', 'canvas:solid-fill-noise', 'main', 'solid-fill-noise', 'Canvas noise'), evidenceFamily: 'canvas-output-manipulation' }),
+      f({ ...finding('medium', 'fingerprint', 'geometry:uniform-shift', 'main', 'uniform-shift', 'Geometry noise'), evidenceFamily: 'geometry-output-manipulation' }),
+    ];
+    const scoring = summarizeResults(rawBase, findings);
+    expect(scoring.summary.verdict).not.toBe('bot');
+    expect(scoring.summary.independentEvidenceGroupCount).toBe(1);
+  });
+
+  it('audio noise plus canvas or geometry noise convicts as independent manipulation pipelines', () => {
+    const findings = [
+      f({ ...finding('medium', 'fingerprint', 'canvas:solid-fill-noise', 'main', 'solid-fill-noise', 'Canvas noise'), evidenceFamily: 'canvas-output-manipulation' }),
+      f({ ...finding('medium', 'fingerprint', 'geometry:uniform-shift', 'main', 'uniform-shift', 'Geometry noise'), evidenceFamily: 'geometry-output-manipulation' }),
+      f({ ...finding('medium', 'fingerprint', 'audio:passthrough-noise', 'main', 'passthrough-not-bit-exact', 'Audio noise'), evidenceFamily: 'audio-output-manipulation' }),
+    ];
+    const scoring = summarizeResults(rawBase, findings);
+    expect(scoring.summary.verdict).toBe('bot');
+    expect(scoring.summary.independentEvidenceGroupCount).toBe(2);
+    expect(scoring.summary.verdictRule).toContain('two-independent-medium-categories');
+  });
+
+  it('audio noise and webgl adapter manipulation are independent families within the fingerprint category', () => {
+    const findings = [
+      f({ ...finding('medium', 'fingerprint', 'audio:silence-noise', 'main', 'broadband-noise-in-digital-silence', 'Audio noise'), evidenceFamily: 'audio-output-manipulation' }),
+      f({ ...finding('medium', 'fingerprint', 'webgl:adapter', 'main', 'adapter-mismatch', 'WebGL adapter mismatch'), evidenceFamily: 'webgl-adapter-manipulation' }),
+    ];
+    const scoring = summarizeResults(rawBase, findings);
+    expect(scoring.summary.verdict).toBe('bot');
+    expect(scoring.summary.independentEvidenceGroupCount).toBe(2);
+  });
+
   it('correlated weak findings in one evidence family do not corroborate as independent categories', () => {
     const findings = [
       f({ ...finding('weak', 'browser-integrity', 'identity:a', 'main', 'identity-a', 'Identity A'), evidenceFamily: 'browser-identity-spoofing' }),

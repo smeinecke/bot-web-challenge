@@ -27,6 +27,7 @@ import {
   type CrossRealmProbe,
   type RealmContext,
 } from './cross-realm';
+import { LIGHT_REALM_PROBE_TIMEOUT_MS } from './probe-budgets';
 
 const JITTER_EPS = 0.0005;
 const TIGHT_LOOP_SAMPLE_COUNT = 1000;
@@ -587,13 +588,13 @@ async function collectRealmTiming(
   let snapshot: RealmSnapshot;
   try {
     if (realm === 'same-origin-iframe') {
-      snapshot = await collectSameOriginIframeObservations([probe]);
+      snapshot = await collectSameOriginIframeObservations([probe], LIGHT_REALM_PROBE_TIMEOUT_MS);
     } else if (realm === 'blob-iframe') {
-      snapshot = await collectBlobIframeObservations([probe]);
+      snapshot = await collectBlobIframeObservations([probe], LIGHT_REALM_PROBE_TIMEOUT_MS);
     } else if (realm === 'worker') {
-      snapshot = await collectWorkerObservations([probe]);
+      snapshot = await collectWorkerObservations([probe], LIGHT_REALM_PROBE_TIMEOUT_MS);
     } else if (realm === 'shared-worker') {
-      snapshot = await collectSharedWorkerObservations([probe]);
+      snapshot = await collectSharedWorkerObservations([probe], LIGHT_REALM_PROBE_TIMEOUT_MS);
     } else {
       snapshot = {
         realm,

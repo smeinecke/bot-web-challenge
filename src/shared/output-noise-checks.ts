@@ -15,6 +15,7 @@ import {
   type DetectionResult,
 } from './detector-types';
 import { isBravePrivacyBrowser } from './privacy-browser';
+import { REALM_PROBE_TIMEOUT_MS } from './probe-budgets';
 
 export interface SolidColorExpectation {
   r: number;
@@ -1878,7 +1879,7 @@ self.onmessage = function (e) {
 };
 `;
 
-function renderWorkerProbePixels(timeoutMs = 2500): Promise<{ pixels?: Uint8ClampedArray; error?: string }> {
+function renderWorkerProbePixels(timeoutMs = REALM_PROBE_TIMEOUT_MS): Promise<{ pixels?: Uint8ClampedArray; error?: string }> {
   return new Promise(resolve => {
     let worker: Worker;
     try {

@@ -1,6 +1,7 @@
 /**
  * Web Worker based detection checks
  */
+import { REALM_PROBE_TIMEOUT_MS } from './probe-budgets';
 
 export interface WorkerResults {
   userAgent: string;
@@ -100,7 +101,7 @@ export function runWorkerTests(): Promise<WorkerResults> {
       const timeoutId = setTimeout(() => {
         worker.terminate();
         resolve({ timeout: true } as WorkerResults);
-      }, 2000);
+      }, REALM_PROBE_TIMEOUT_MS);
 
       worker.onmessage = function(e) {
         clearTimeout(timeoutId);

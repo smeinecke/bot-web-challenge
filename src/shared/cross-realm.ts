@@ -7,6 +7,7 @@
  * so a missing API in an unrelated realm is not treated as a mismatch.
  */
 import { finding, inconclusive, notApplicable, pass, type DetectionResult } from './detector-types';
+import { REALM_PROBE_TIMEOUT_MS } from './probe-budgets';
 
 export type RealmContext =
   | 'main'
@@ -375,7 +376,7 @@ function collectFromWindow(win: Window, realm: RealmContext, probes = DEFAULT_PR
   return values;
 }
 
-export function collectSameOriginIframeObservations(probes = DEFAULT_PROBES, timeoutMs = 2000): Promise<RealmSnapshot> {
+export function collectSameOriginIframeObservations(probes = DEFAULT_PROBES, timeoutMs = REALM_PROBE_TIMEOUT_MS): Promise<RealmSnapshot> {
   return new Promise((resolve) => {
     try {
       const iframe = document.createElement('iframe');
@@ -421,7 +422,7 @@ export function collectSameOriginIframeObservations(probes = DEFAULT_PROBES, tim
   });
 }
 
-export function collectBlobIframeObservations(probes = DEFAULT_PROBES, timeoutMs = 2000): Promise<RealmSnapshot> {
+export function collectBlobIframeObservations(probes = DEFAULT_PROBES, timeoutMs = REALM_PROBE_TIMEOUT_MS): Promise<RealmSnapshot> {
   return new Promise((resolve) => {
     try {
       const html = '<!DOCTYPE html><html><head></head><body></body></html>';
@@ -502,7 +503,7 @@ ${collectors}
 `;
 }
 
-export function collectWorkerObservations(probes = DEFAULT_PROBES, timeoutMs = 2000): Promise<RealmSnapshot> {
+export function collectWorkerObservations(probes = DEFAULT_PROBES, timeoutMs = REALM_PROBE_TIMEOUT_MS): Promise<RealmSnapshot> {
   return new Promise((resolve) => {
     try {
       if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
@@ -540,7 +541,7 @@ export function collectWorkerObservations(probes = DEFAULT_PROBES, timeoutMs = 2
   });
 }
 
-export function collectSharedWorkerObservations(probes = DEFAULT_PROBES, timeoutMs = 2000): Promise<RealmSnapshot> {
+export function collectSharedWorkerObservations(probes = DEFAULT_PROBES, timeoutMs = REALM_PROBE_TIMEOUT_MS): Promise<RealmSnapshot> {
   return new Promise((resolve) => {
     try {
       if (typeof SharedWorker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {

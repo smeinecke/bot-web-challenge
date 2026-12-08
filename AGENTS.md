@@ -298,9 +298,15 @@ noise-structure analysis (bit-flip signatures vs hardware-variance structure).
 ## Evidence Families and Scoring Independence
 
 `DetectionResult.evidenceFamily` marks causally related evidence. Scoring first
-deduplicates artifacts, then builds conservative independent-evidence groups:
-artifacts in the same category are never independent, and artifacts in the same
-evidence family are correlated even across categories. Direct hard/standalone or
+deduplicates artifacts, then builds independent-evidence groups keyed by family:
+artifacts in the same evidence family are correlated even across categories,
+while artifacts in DIFFERENT families are independent even within one category -
+different manipulation pipelines (canvas noise vs audio noise) require
+independent implementation effort. Family-less artifacts group by category.
+False-positive control: canvas-output-manipulation and
+geometry-output-manipulation count as one group, because legitimate privacy
+browsers noise both surfaces together; audio output noise has no legitimate
+explanation in any browser, so it always stands alone. Direct hard/standalone or
 strong direct-automation evidence remains decisive regardless of families;
 families only affect corroboration rules. `summary.independentCategoryCount`
 counts distinct categories, while `summary.independentEvidenceGroupCount` counts
