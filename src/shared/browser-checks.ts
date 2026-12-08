@@ -304,7 +304,19 @@ export function checkInconsistentClientHints(): { inconsistencies: string[]; hin
   const ua = navigator.userAgent;
   const inconsistencies: string[] = [];
 
-  if (hints.brands) {
+  // Universal invariant: every real Chromium implementation exposes a
+  // non-empty brand list (at minimum Not-A-Brand plus Chromium) and a
+  // non-empty platform string. Empty values are stripping artifacts -
+  // observed in the wild in BotBrowser's main realm, where profile-driven
+  // removal empties both while workers keep populated values.
+  if (Array.isArray(hints.brands) && hints.brands.length === 0) {
+    inconsistencies.push('emptyBrandList');
+  }
+  if (hints.platform === '') {
+    inconsistencies.push('emptyPlatform');
+  }
+
+  if (hints.brands && hints.brands.length > 0) {
     const hasChromeBrand = hints.brands.some(b =>
       b.brand.includes('Chrome') || b.brand.includes('Chromium')
     );

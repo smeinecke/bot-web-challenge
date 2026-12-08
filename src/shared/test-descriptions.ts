@@ -45,7 +45,7 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
     'Scans the global scope for Chrome DevTools Protocol (CDP) evaluation markers such as __cdp_eval, __selenium_eval, and CDC variables left by automation tools.',
 
   hasInconsistentClientHints:
-    'Compares the User-Agent Client Hints API (navigator.userAgentData) against the regular User-Agent string. Mismatches in brand or platform suggest UA spoofing or tampering.',
+    'Compares the User-Agent Client Hints API (navigator.userAgentData) against the regular User-Agent string. Mismatches in brand or platform suggest UA spoofing or tampering. Also enforces the universal Chromium invariant that brands and platform are never empty - empty values are stripping artifacts (observed in live BotBrowser main realms).',
 
   hasInconsistentGPUFeatures:
     'Reads WebGL capability limits (MAX_TEXTURE_SIZE, MAX_VIEWPORT_DIMS). Very low limits indicate software rendering, which is typical for VMs and headless browsers.',

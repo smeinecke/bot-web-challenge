@@ -18,6 +18,7 @@ import {
   checkCanvasAvailability,
   checkAudioFingerprint,
   checkSyntheticEventIsTrusted,
+  checkInconsistentClientHints,
 } from './browser-checks';
 import { runDetectors, getStaticDetectors } from './detector-registry';
 import { summarizeResults } from './scoring';
@@ -1587,4 +1588,71 @@ describe('browser checks', () => {
   });
 
 
+});
+
+describe('client hints stripping invariants', () => {
+  function withUAData(value: unknown, ua: string, fn: () => void) {
+    const originalUAData = Object.getOwnPropertyDescriptor(navigator, 'userAgentData');
+    const originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    Object.defineProperty(navigator, 'userAgentData', { value, configurable: true });
+    Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+    try {
+      fn();
+    } finally {
+      if (originalUAData) Object.defineProperty(navigator, 'userAgentData', originalUAData);
+      else delete (navigator as unknown as Record<string, unknown>).userAgentData;
+      if (originalUA) Object.defineProperty(navigator, 'userAgent', originalUA);
+    }
+  }
+
+  const CHROME_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/149.0.0.0 Safari/537.36';
+
+  it('flags an empty brand list as a stripping artifact', () => {
+    withUAData(
+      { brands: [], platform: 'Linux', mobile: false },
+      CHROME_UA,
+      () => {
+        const result = checkInconsistentClientHints();
+        expect(result).not.toBe(false);
+        expect((result as { inconsistencies: string[] }).inconsistencies).toContain('emptyBrandList');
+      }
+    );
+  });
+
+  it('flags an empty platform string as a stripping artifact', () => {
+    withUAData(
+      { brands: [{ brand: 'Chromium', version: '149' }, { brand: 'Not)A;Brand', version: '24' }], platform: '', mobile: false },
+      CHROME_UA,
+      () => {
+        const result = checkInconsistentClientHints();
+        expect(result).not.toBe(false);
+        expect((result as { inconsistencies: string[] }).inconsistencies).toContain('emptyPlatform');
+        expect((result as { inconsistencies: string[] }).inconsistencies).not.toContain('brandMismatch');
+      }
+    );
+  });
+
+  it('detects the observed BotBrowser main-realm shape (both empty)', () => {
+    withUAData(
+      { brands: [], platform: '', mobile: false },
+      CHROME_UA,
+      () => {
+        const result = checkInconsistentClientHints();
+        expect(result).not.toBe(false);
+        const inc = (result as { inconsistencies: string[] }).inconsistencies;
+        expect(inc).toContain('emptyBrandList');
+        expect(inc).toContain('emptyPlatform');
+      }
+    );
+  });
+
+  it('passes coherent real-Chrome values', () => {
+    withUAData(
+      { brands: [{ brand: 'Chromium', version: '149' }, { brand: 'Not)A;Brand', version: '24' }], platform: 'Linux', mobile: false },
+      CHROME_UA,
+      () => {
+        expect(checkInconsistentClientHints()).toBe(false);
+      }
+    );
+  });
 });

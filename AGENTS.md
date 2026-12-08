@@ -102,7 +102,10 @@ duplicated. Names below are registry detector IDs.
   `Function.prototype.toString` tampering.
 - Client hints - `hasInconsistentClientHints`,
   `hasHighEntropyClientHintsCoherence`: low-entropy and high-entropy User-Agent
-  Client Hints coherence with the UA and with each other.
+  Client Hints coherence with the UA and with each other, including the
+  stripping invariants that real Chromium always exposes a non-empty brand list
+  and non-empty platform (empty values are profile-strip artifacts observed in
+  live BotBrowser).
 - Runtime/API object integrity - `hasRuntimeAPIIntegrityViolation`,
   `hasPermissionsInconsistency`, `hasMediaDeviceInfoIntegrity`: native-ness of
   high-value runtime APIs in main vs a pristine same-origin iframe; Permissions
