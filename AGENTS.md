@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (61 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (62 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
