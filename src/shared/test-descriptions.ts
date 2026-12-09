@@ -194,6 +194,9 @@ export const TEST_DESCRIPTIONS: Record<string, string> = {
   hasGeometryReadbackNoise:
     'Measures several independent integer-positioned fixed elements. Browser zoom and HiDPI scaling do not make these logical coordinates fractional. A uniform nonzero 1-4/64px offset shared across positions is evidence of deterministic DOM geometry readback manipulation. Two-axis agreement is medium evidence; one axis is weak because zoom/platform compositing can expose legitimate fractional values. Position-dependent ordinary subpixel layout is not flagged.',
 
+  hasScrollbarPlatformIncoherence:
+    'Measures the layout width of forced-visible scrollbars and compares it with the platform claimed by the User-Agent. Classic scrollbars consume layout width (typically 10-20px); overlay scrollbars consume none. Overlay scrollbars are only legitimate on macOS, mobile platforms, and ChromeOS - stock Windows and desktop-Linux browsers always render classic scrollbars. A zero-width measurement on a Windows or desktop-Linux claim contradicts production platform behavior and matches the headless-shell backend shape, where scrollbars are overlay even when forced visible. Rare experimental browser flags can enable overlay scrollbars on desktop, so this evidence is weak and corroborating only.',
+
   hasScreenMediaQueryIncoherence:
     'Compares screen.width/height with the CSS device-width/device-height media features, with a narrow tolerance for fractional zoomed values. On desktop User-Agents these surfaces are expected to describe the same logical output-device geometry; disagreement indicates independently spoofed or incompletely patched screen geometry. Mobile environments are not evaluated. In self-identifying Brave, disagreement is treated as nondiscriminative because Brave screen farbling can intentionally separate these surfaces.',
 

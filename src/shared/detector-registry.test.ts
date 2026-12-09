@@ -14,11 +14,11 @@ describe('detector registry', () => {
     const readme = readFileSync('README.md', 'utf8');
     const agents = readFileSync('AGENTS.md', 'utf8');
 
-    expect(staticCount).toBe(62);
+    expect(staticCount).toBe(63);
     expect(interactionCount).toBe(9);
-    expect(readme).toContain('(62 bot detection signals)');
-    expect(agents).toContain('62 static detectors and 9 interaction detectors');
-    expect(agents).toContain('(62 static + 9 interaction)');
+    expect(readme).toContain('(63 bot detection signals)');
+    expect(agents).toContain('63 static detectors and 9 interaction detectors');
+    expect(agents).toContain('(63 static + 9 interaction)');
 
     const missingDescriptions = getAllDetectors()
       .map(d => d.id)

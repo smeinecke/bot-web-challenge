@@ -75,6 +75,20 @@ test.describe('static detector real-browser regression', () => {
     }
   });
 
+  test('headless matrix exposes overlay scrollbar shape per platform claim', async ({ page, browserName }) => {
+    const scoring = await runStaticDetectors(page);
+    const found = scoredFindings(scoring, 'hasScrollbarPlatformIncoherence');
+    if (browserName === 'webkit') {
+      // Desktop Safari UA claims macOS, where overlay scrollbars are legitimate.
+      expect(found).toEqual([]);
+    } else {
+      // Headless Chromium/Firefox shells render overlay scrollbars even with
+      // overflow:scroll forced, contradicting their Windows/Linux UA claims.
+      expect(found.length).toBeGreaterThan(0);
+      expect(found[0].severity).toBe('weak');
+    }
+  });
+
   test('injected canvas and audio noise is detected', async ({ page }) => {
     await page.context().addInitScript(() => {
       let canvasReadCount = 0;

@@ -39,7 +39,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 ### Pages
 
 - **`index.html`** - Landing page linking to all three modes
-- **`static.html`** - Static fingerprinting tests (62 bot detection signals)
+- **`static.html`** - Static fingerprinting tests (63 bot detection signals)
 - **`interactions.html`** - Interaction-based tests (mouse, typing, timing analysis)
 - **`challenge.html`** - Adversarial mode: randomized, nonce-bound detector subset; only the fused risk/coverage summary is disclosed
 
@@ -94,6 +94,7 @@ These pages implement bot detection techniques similar to [deviceandbrowserinfo.
 | `hasGeometryReadbackNoise` | Detects uniform subpixel shifts in integer DOM geometry readbacks |
 | `hasStorageQuotaAnomaly` | Flags unusually small desktop Chromium storage quotas (weak) |
 | `hasNavigationTimingIncoherence` | Detects a narrow zero-DNS/connect-gap proxy-like navigation timing shape (weak) |
+| `hasScrollbarPlatformIncoherence` | Compares forced-visible scrollbar layout width with the platform claim; overlay scrollbars on a Windows/desktop-Linux claim match the headless-shell backend shape |
 | `hasSpeechVoiceCoherenceIssue` | Reports empty desktop platform speech-voice inventories as informational evidence |
 | `hasAutomationGlobalsExtended` | Detects extended automation globals (`domAutomation`, `__webdriver_*`, etc.) |
 | `checkTimingIntegrity` | Cross-realm `performance.now()` tight-loop and clock-coherence analysis |

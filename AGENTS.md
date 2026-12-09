@@ -33,7 +33,7 @@ npm run build
 
 - `src/shared/detector-types.ts` — structured `DetectionResult` model (`status`, `severity`, `category`, `artifactId`, `context`) plus `pass()`/`finding()`/`inconclusive()`/`notApplicable()` helpers.
 - `src/shared/scoring.ts` — evidence-fusion scoring engine with artifact deduplication and causal evidence-family independence. Verdicts: `human`, `suspicious`, `bot`, `unknown`.
-- `src/shared/detector-registry.ts` — shared registry of all detectors (62 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
+- `src/shared/detector-registry.ts` — shared registry of all detectors (63 static + 9 interaction), normalization (`defaultNormalize` + per-detector overrides), and the `runDetectors` runner.
 - `src/shared/browser-checks.ts` — static browser checks (webdriver, stack-trace, chrome, etc.).
 - `src/shared/worker-checks.ts` — Web Worker probes (`runWorkerTests` is cached once per page load).
 - `src/shared/interaction-checks.ts` — interaction tracking and analysis (privacy-preserving; never stores key/code/values).
@@ -56,7 +56,7 @@ npm run build
 
 ## Detector Coverage
 
-The registry currently contains 62 static detectors and 9 interaction detectors.
+The registry currently contains 63 static detectors and 9 interaction detectors.
 Check this inventory before adding techniques so existing coverage is not
 duplicated. Names below are registry detector IDs.
 
@@ -78,12 +78,16 @@ duplicated. Names below are registry detector IDs.
   `hasTouchInconsistency`, `hasViewportScreenCoherenceIssue`,
   `hasScreenMediaQueryIncoherence`, `hasStorageQuotaAnomaly`,
   `hasNavigationTimingIncoherence`, `hasSpeechVoiceCoherenceIssue`,
+  `hasScrollbarPlatformIncoherence`,
   `hasPopupGeometryIncoherence`: `window.chrome`
   shape; headless-Chrome indicators; very high core counts; default/extreme
   screen geometry; missing browser chrome; screen availability anomalies;
   touch/UA, viewport/screen/DPR/orientation coherence; screen/CSS media-query
   geometry coherence; unusually small desktop Chromium quotas; narrow
   zero-DNS/connect-gap navigation timing shapes; desktop speech-voice presence;
+  forced-visible scrollbar layout width versus the platform claim (overlay
+  scrollbars on a Windows/desktop-Linux claim match the headless-shell backend
+  shape; macOS, mobile, and ChromeOS claims are nondiscriminative);
   popup/new-target geometry coherence with the main window (CDP viewport
   emulation never reaches new targets) plus cross-target canvas output
   comparison - stock browsers render identical output in every window, while

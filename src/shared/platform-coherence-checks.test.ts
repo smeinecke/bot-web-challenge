@@ -191,3 +191,41 @@ describe('popup geometry coherence analysis', () => {
     expect(result.reasons).toEqual([]);
   });
 });
+
+describe('analyzeScrollbarCoherence', () => {
+  it('flags overlay scrollbars on a Windows claim', async () => {
+    const { analyzeScrollbarCoherence } = await import('./platform-coherence-checks');
+    const r = analyzeScrollbarCoherence(0, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+    expect(r.isFinding).toBe(true);
+    expect(r.reason).toBe('overlay-scrollbar-on-windows-claim');
+    expect(r.claim).toBe('windows');
+  });
+
+  it('flags overlay scrollbars on a desktop Linux claim', async () => {
+    const { analyzeScrollbarCoherence } = await import('./platform-coherence-checks');
+    const r = analyzeScrollbarCoherence(0, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+    expect(r.isFinding).toBe(true);
+    expect(r.reason).toBe('overlay-scrollbar-on-linux-claim');
+  });
+
+  it('does not flag overlay scrollbars on macOS, mobile, or ChromeOS claims', async () => {
+    const { analyzeScrollbarCoherence } = await import('./platform-coherence-checks');
+    for (const ua of [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    ]) {
+      expect(analyzeScrollbarCoherence(0, ua).isFinding, ua).toBe(false);
+    }
+  });
+
+  it('does not flag classic scrollbars on any claim', async () => {
+    const { analyzeScrollbarCoherence } = await import('./platform-coherence-checks');
+    const r = analyzeScrollbarCoherence(15, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+    expect(r.isFinding).toBe(false);
+    expect(r.reason).toBe('classic-scrollbar-present');
+    // Classic width on a macOS claim is legitimate too (mouse attached / always-show setting)
+    expect(analyzeScrollbarCoherence(15, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15').isFinding).toBe(false);
+  });
+});

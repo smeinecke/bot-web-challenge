@@ -740,3 +740,124 @@ export async function checkPopupGeometryCoherence(): Promise<DetectionResult> {
     }
   }
 }
+
+export type ScrollbarPlatformClaim =
+  | 'windows'
+  | 'macos'
+  | 'linux'
+  | 'android'
+  | 'ios'
+  | 'cros'
+  | 'unknown';
+
+/** Parse the operating-system claim relevant for scrollbar-shape coherence. */
+export function parseScrollbarPlatformClaim(ua: string): ScrollbarPlatformClaim {
+  if (/Windows NT/.test(ua)) return 'windows';
+  if (/CrOS/.test(ua)) return 'cros';
+  if (/Android/.test(ua)) return 'android';
+  if (/iPhone|iPad|iPod/.test(ua)) return 'ios';
+  if (/Macintosh|Mac OS X/.test(ua)) return 'macos';
+  if (/X11|Linux/.test(ua)) return 'linux';
+  return 'unknown';
+}
+
+/**
+ * Analyze measured scrollbar layout width against the platform claim.
+ *
+ * Classic scrollbars consume layout width (typically 10-20 CSS px); overlay
+ * scrollbars consume none. Overlay scrollbars are a legitimate shape only on
+ * macOS, mobile platforms, and ChromeOS. A Windows or desktop-Linux claim with
+ * zero-width scrollbars contradicts those platforms' production behavior -
+ * stock desktop Windows/Linux browsers always render classic scrollbars - and
+ * matches the headless-shell backend shape, where scrollbars are overlay even
+ * when forced visible with overflow:scroll. Rare experimental browser flags
+ * can enable overlay scrollbars on desktop, so this evidence stays weak.
+ */
+export function analyzeScrollbarCoherence(
+  scrollbarWidth: number,
+  ua: string
+): { claim: ScrollbarPlatformClaim; reason: string; isFinding: boolean; description: string } {
+  const claim = parseScrollbarPlatformClaim(ua);
+  if (scrollbarWidth > 0) {
+    return {
+      claim,
+      reason: 'classic-scrollbar-present',
+      isFinding: false,
+      description: 'Scrollbars consume layout width as expected for a desktop browser',
+    };
+  }
+  if (claim === 'windows' || claim === 'linux') {
+    return {
+      claim,
+      reason: `overlay-scrollbar-on-${claim}-claim`,
+      isFinding: true,
+      description:
+        `Scrollbars consume no layout width (overlay shape) although the User-Agent claims ` +
+        `${claim === 'windows' ? 'Windows' : 'desktop Linux'}, where stock browsers always render classic scrollbars`,
+    };
+  }
+  return {
+    claim,
+    reason: 'overlay-scrollbar-platform-plausible',
+    isFinding: false,
+    description: 'Overlay scrollbars are consistent with the claimed platform',
+  };
+}
+
+/** Measure forced-visible scrollbar layout width and compare it with the platform claim. */
+export function checkScrollbarPlatformCoherence(): DetectionResult {
+  const artifactId = 'screen:scrollbar-platform-coherence';
+  if (!document.body) {
+    return inconclusive(
+      'browser-integrity',
+      artifactId,
+      'main',
+      'document-body-missing',
+      'Document body is not available for the scrollbar geometry probe'
+    );
+  }
+
+  let scrollbarWidth: number | null = null;
+  try {
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'width:100px;height:100px;overflow:scroll;position:absolute;top:-9999px;left:-9999px;visibility:hidden';
+    document.body.appendChild(probe);
+    if (probe.offsetWidth > 0) {
+      scrollbarWidth = probe.offsetWidth - probe.clientWidth;
+    }
+    probe.remove();
+  } catch {
+    scrollbarWidth = null;
+  }
+
+  if (scrollbarWidth === null) {
+    return inconclusive(
+      'browser-integrity',
+      artifactId,
+      'main',
+      'scrollbar-measurement-unavailable',
+      'Scrollbar geometry could not be measured in this environment'
+    );
+  }
+
+  const ua = navigator.userAgent || '';
+  const analysis = analyzeScrollbarCoherence(scrollbarWidth, ua);
+  const evidence = { scrollbarWidth, claimedPlatform: analysis.claim };
+
+  if (analysis.isFinding) {
+    const result = finding(
+      'weak',
+      'browser-integrity',
+      artifactId,
+      'main',
+      analysis.reason,
+      analysis.description,
+      evidence
+    );
+    result.evidenceFamily = 'browser-identity-spoofing';
+    return result;
+  }
+
+  return pass('browser-integrity', artifactId, 'main', analysis.reason, analysis.description, evidence);
+}

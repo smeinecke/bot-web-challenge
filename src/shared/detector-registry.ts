@@ -1262,6 +1262,18 @@ const STATIC_REGISTRY: DetectorRegistryEntry[] = [
     run: () => platformCoherenceChecks.checkPopupGeometryCoherence(),
   },
   {
+    id: 'hasScrollbarPlatformIncoherence',
+    artifactId: 'screen:scrollbar-platform-coherence',
+    category: 'browser-integrity',
+    evidenceFamily: 'browser-identity-spoofing',
+    context: 'main',
+    critical: false,
+    isAsync: false,
+    description: 'Scrollbar layout width coherence with the claimed platform',
+    defaultSeverity: 'weak',
+    run: () => platformCoherenceChecks.checkScrollbarPlatformCoherence(),
+  },
+  {
     id: 'hasSpeechVoiceCoherenceIssue',
     artifactId: 'speech-voices:platform-coherence',
     category: 'browser-integrity',
